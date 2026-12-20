@@ -61,6 +61,25 @@ PUBLIC = {"/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
 PAGES = ("/", "/index.html", "/forex", "/forex/")
 
 
+FOREX_HEAD = ((b"<title>Trader</title>", b"<title>Forex</title>"),
+              (b'href="/manifest.webmanifest"', b'href="/forex.webmanifest"'),
+              (b'href="/icon.svg"', b'href="/icon-forex.svg"'),
+              (b'href="/icon-192.png"', b'href="/icon-forex-192.png"'),
+              (b'name="apple-mobile-web-app-title" content="Trader"', b'name="apple-mobile-web-app-title" content="Forex"'))
+
+
+def as_forex(html, login=False):
+    """The page of the Forex app with its own manifest, icons and name already in the HTML: iOS and Chrome read
+    those tags when the icon is added to the Home screen, before any script has run."""
+    heads = FOREX_HEAD[1:4] + ((b"<title>Trader \xc2\xb7 Accesso</title>", b"<title>Forex \xc2\xb7 Accesso</title>"),) \
+        if login else FOREX_HEAD
+    for old, new in heads:
+        if old not in html:
+            raise ValueError("pagina cambiata: manca %r" % old)
+        html = html.replace(old, new)
+    return html
+
+
 def now_utc():
     return common.parse_now(os.environ.get("DASH_NOW")) if os.environ.get("DASH_NOW") else common.utcnow()
 
@@ -316,12 +335,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, fh.read(), ctype)
         if path == "/login":
             with open(os.path.join(STATIC, "login.html"), "rb") as fh:
-                return self._send(200, fh.read(), "text/html; charset=utf-8")
+                page = fh.read()
+            if "to=forex" in self.path.partition("?")[2].split("&"):
+                page = as_forex(page, login=True)
+            return self._send(200, page, "text/html; charset=utf-8")
         if not self._guard(page=path in PAGES):
             return
         if path in PAGES:
             with open(os.path.join(STATIC, "index.html"), "rb") as fh:
-                return self._send(200, fh.read(), "text/html; charset=utf-8")
+                page = fh.read()
+            return self._send(200, as_forex(page) if path.startswith("/forex") else page, "text/html; charset=utf-8")
         if path == "/api/push/key":
             if not push.available():
                 return self._send(503, {"error": "sulla VPS manca python3-cryptography"})

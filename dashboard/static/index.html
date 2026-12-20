@@ -5,6 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#111214">
 <title>Trader</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Trader">
 <style>
 :root {
   color-scheme: light;
@@ -121,6 +126,7 @@ pre { white-space: pre-wrap; font-size: 11.5px; color: var(--ink2); margin: 4px 
     <span class="pill" title="Questa pagina non è collegata a nessun broker">Simulazione</span>
     <span class="pill" id="mkt">…</span>
     <span class="spacer"></span>
+    <button id="notif-btn" class="primary" hidden>🔔 Attiva notifiche</button>
     <span class="small muted" id="updated"></span>
   </div>
   <nav id="tabs">
@@ -152,6 +158,7 @@ pre { white-space: pre-wrap; font-size: 11.5px; color: var(--ink2); margin: 4px 
     <div class="cols2"><div class="card" id="news"></div><div class="card" id="alerts"></div></div>
   </div>
   <div class="view" id="v-sistema">
+    <div class="card" id="notif"></div>
     <div class="card" id="jobs"></div>
     <div class="card" id="rulesraw"></div>
   </div>
@@ -562,6 +569,54 @@ function renderSystem() {
     <p class="note">${esc(r.note || "")} Per cambiarle vedi LEGGIMI, sezione "Cambiare le regole della sfida".</p>` : `<p class="empty">Nessuna sfida configurata.</p>`}`;
 }
 
+/* ------------------------------------------------------------ notifications */
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
+const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+const pushSupported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+let swReg = null, subscribed = false;
+
+async function initPush() {
+  if (!("serviceWorker" in navigator)) return;
+  try { swReg = await navigator.serviceWorker.register("/sw.js"); } catch (e) { return; }
+  if (pushSupported) { const s = await swReg.pushManager.getSubscription(); subscribed = !!s && Notification.permission === "granted"; if (s && subscribed) sendSub(s, true); }
+  if (D) renderAll();
+}
+async function sendSub(sub, quiet) {
+  const label = (isIOS ? "iPhone" : /Android/.test(navigator.userAgent) ? "Android" : "PC") + " · " + new Date().toLocaleDateString("it-IT");
+  try { await post("/api/push/subscribe", {subscription: sub.toJSON(), label}); } catch (e) { if (!quiet) throw e; }
+}
+function b64ToBytes(s) { const p = "=".repeat((4 - s.length % 4) % 4), b = atob((s + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(b, (c) => c.charCodeAt(0)); }
+async function enablePush(msgEl) {
+  const say = (t, err) => { if (msgEl) msgEl.innerHTML = err ? `<span class="err">${t}</span>` : t; };
+  if (!pushSupported) { say(isIOS && !standalone ? "Su iPhone prima aggiungi la webapp alla schermata Home (Condividi → Aggiungi a Home), poi aprila da lì." : "Questo browser non supporta le notifiche.", true); return; }
+  try {
+    if (await Notification.requestPermission() !== "granted") { say("Permesso negato: riattivalo dalle impostazioni del sito.", true); return; }
+    const r = await fetch("/api/push/key"), j = await r.json();
+    if (!r.ok) throw new Error(j.error);
+    let sub = await swReg.pushManager.getSubscription();
+    if (!sub) sub = await swReg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: b64ToBytes(j.key)});
+    await sendSub(sub);
+    subscribed = true; say("Notifiche attive su questo dispositivo ✓");
+    await post("/api/push/test", {}).catch(() => {});
+    refresh();
+  } catch (e) { say("Non riuscito: " + esc(e.message), true); }
+}
+function renderNotif() {
+  const btn = $("#notif-btn");
+  btn.hidden = subscribed || !swReg;
+  btn.onclick = () => enablePush($("#notif-msg") || null).then(() => { location.hash = "#sistema"; });
+  const p = D.push || {};
+  $("#notif").innerHTML = `<h2>Notifiche</h2>
+    <div class="rule"><div class="ic ${subscribed ? "i-ok" : "i-info"}">${subscribed ? "✓" : "🔔"}</div><div style="flex:1">
+      <div class="t">${subscribed ? "Attive su questo dispositivo" : "Non attive su questo dispositivo"}</div>
+      <div class="muted small">Dispositivi collegati: ${p.devices || 0}. Ti avviso quando un ordine è pronto, quando scatta un avviso di prezzo e quando una posizione si chiude.</div>
+      <div class="row">${subscribed ? `<button id="notif-test">Manda una prova</button>` : `<button class="primary" id="notif-on">Attiva notifiche</button>`}</div>
+      <div class="note" id="notif-msg">${!p.available ? `<span class="err">Sulla VPS manca il pacchetto python3-cryptography: rilancia l'installazione.</span>` : isIOS && !standalone ? "Su iPhone: Condividi → Aggiungi alla schermata Home, poi apri Trader dall'icona e attiva qui." : "Per averla come app: nel browser, menu → Installa app / Aggiungi a schermata Home."}</div>
+    </div></div>`;
+  const on = $("#notif-on"); if (on) on.onclick = () => enablePush($("#notif-msg"));
+  const t = $("#notif-test"); if (t) t.onclick = async () => { t.disabled = true; try { const r = await post("/api/push/test", {}); $("#notif-msg").textContent = `Inviata a ${r.sent} dispositiv${r.sent === 1 ? "o" : "i"}.`; } catch (e) { $("#notif-msg").innerHTML = `<span class="err">${esc(e.message)}</span>`; } t.disabled = false; };
+}
+
 function renderHeader() {
   const m = D.market;
   $("#mkt").innerHTML = `<span class="dot" style="background:${m.open ? "var(--good)" : "var(--axis)"}"></span>${m.open ? "Borsa USA aperta fino alle " + itTime(m.closes_utc) : "Borsa USA chiusa"}`;
@@ -570,7 +625,7 @@ function renderHeader() {
 
 function renderAll() {
   const focused = document.activeElement && document.activeElement.matches("input[data-idx]") ? document.activeElement.dataset.idx : null;
-  renderHeader(); renderHero(); renderTodo(); renderRules(); drawEquity(); renderSignals(); renderResults(); renderNews(); renderSystem();
+  renderHeader(); renderHero(); renderTodo(); renderRules(); drawEquity(); renderSignals(); renderResults(); renderNews(); renderSystem(); renderNotif();
   if (focused) { const i = document.querySelector(`input[data-idx="${focused}"]`); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
 }
 
@@ -589,7 +644,7 @@ function showTab() {
   if (D) renderAll(); // charts measure their width when visible
 }
 window.addEventListener("hashchange", showTab);
-showTab(); refresh();
+showTab(); refresh(); initPush();
 setInterval(() => { if (!busy) refresh(); }, 15000);
 window.addEventListener("resize", () => { clearTimeout(window._rz); window._rz = setTimeout(() => D && renderAll(), 250); });
 </script>

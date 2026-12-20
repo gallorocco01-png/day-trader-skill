@@ -15,7 +15,10 @@ Cosa fa, da sola, nei giorni di borsa (orari di New York):
 | ogni 2 min, 9:30-16:05 | alert di prezzo (stop, target, chiusura) |
 | ogni minuto, 9:30-16:05 | sfida simulata: stop, target, fine giornata e regole |
 
-Avvisi su Telegram per entrate scattate, alert e posizioni chiuse.
+Quando un titolo della watchlist dà l'entrata, la VPS prepara da sola tutto
+l'ordine (stop e target, Time Machine, quantità, controllo del rischio) e ti
+manda una **notifica dalla webapp**: "Ordine pronto: compra 8 TSLA, stop…,
+target…". Notifiche anche per gli avvisi di prezzo e le posizioni chiuse.
 
 ## Cosa NON fa
 
@@ -51,14 +54,19 @@ Lo script:
 
 Apri `https://trader.zlotly.app`, utente qualsiasi, la password stampata.
 
-## Notifiche Telegram
+## Installare la webapp e attivare le notifiche
 
-1. Su Telegram scrivi a `@BotFather`, `/newbot`, copia il token.
-2. Scrivi un messaggio al tuo bot, poi a `@userinfobot` per avere il tuo chat id.
-3. `sudo nano /etc/trader-dashboard.env`, compila `TELEGRAM_BOT_TOKEN` e
-   `TELEGRAM_CHAT_ID`, poi `sudo systemctl restart trader-scheduler`.
+- **Android / PC (Chrome o Edge)**: apri `https://trader.zlotly.app`, menu del
+  browser → "Installa app" (o "Aggiungi a schermata Home"), poi premi
+  **🔔 Attiva notifiche** in alto e consenti.
+- **iPhone (iOS 16.4 o più recente)**: apri il sito in Safari, Condividi →
+  "Aggiungi alla schermata Home", apri Trader dall'icona e premi
+  **🔔 Attiva notifiche**. Da Safari normale Apple non consente le notifiche.
 
-Compila anche `SEC_USER_AGENT` ("Nome Cognome email") per avere gli 8-K.
+Ripeti su ogni dispositivo. In Sistema → Notifiche c'è "Manda una prova".
+
+Per gli 8-K della SEC compila `SEC_USER_AGENT` ("Nome Cognome email") in
+`/etc/trader-dashboard.env`, poi `sudo systemctl restart trader-scheduler`.
 
 ## Cambiare le regole della sfida
 

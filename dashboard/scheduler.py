@@ -15,8 +15,9 @@ Writes:
     trader/state/alert-feed.json  every alert that rang
     trader/state/entry-scan.json  the latest check of the watchlist's entries
 
-Optional Telegram notifications for alerts and entry triggers: set
-TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in the environment.
+When the watchlist check sees an entry fire, it prepares the whole order
+(trader-entry, -exit, -timemachine, -budget, -risk) and sends a push
+notification to the installed web app. Nothing is ever placed.
 Turn jobs off with trader/schedule.json: {"disabled": ["news"]}.
 """
 
@@ -29,11 +30,10 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.parse
-import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common  # noqa: E402
+import push  # noqa: E402
 
 PY = sys.executable or "python3"
 STATE = "trader/state/scheduler.json"
@@ -128,15 +128,62 @@ def next_run(job, now_utc, days=10):
 
 # ---------------------------------------------------------------- feeds
 
-def notify(text):
-    tok, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("TELEGRAM_CHAT_ID")
-    if not tok or not chat:
-        return
-    data = urllib.parse.urlencode({"chat_id": chat, "text": text}).encode()
+def notify(title, body, url="/", tag=None, urgent=False):
+    """A push notification to every device where the web app is installed."""
     try:
-        urllib.request.urlopen("https://api.telegram.org/bot%s/sendMessage" % tok, data, timeout=15).read()
+        res = push.send(title, body, url=url, tag=tag, urgent=urgent)
+        if res["errors"]:
+            print("push: %s" % "; ".join(res["errors"]), file=sys.stderr)
     except Exception as e:  # a notification must never stop the scheduler
-        print("telegram: %s" % e, file=sys.stderr)
+        print("push: %s" % e, file=sys.stderr)
+
+
+def _run(cmd, timeout=300):
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, encoding="utf-8", errors="replace")
+        return p.returncode, (p.stdout or "") + (p.stderr or "")
+    except (subprocess.TimeoutExpired, OSError) as e:
+        return -1, str(e)
+
+
+def autopilot(symbol, now):
+    """An entry fired: prepare the whole order (plan, odds, size, risk check) and notify.
+
+    It only writes the skills' files. Nothing is placed: the order waits on the
+    dashboard for a typed CONFERMO (simulation) or for you in your platform."""
+    sim = common.read_json("trader/state/propsim.json")
+    if sim:
+        today = common.ny(now).date().isoformat()
+        if sim.get("status") != "attiva" or sim.get("positions") or (sim.get("days", {}).get(today) or {}).get("paused"):
+            return {"skipped": "una posizione aperta, la giornata in pausa o la sfida chiusa"}
+    log = []
+    for cmd in (S("trader-entry", "entry.py") + ["check", symbol, "--setup", "orb", "--write"],
+                S("trader-exit", "exit.py") + ["plan", "--write"],
+                S("trader-timemachine", "timemachine.py") + ["run", "--write"],
+                S("trader-budget", "size.py") + ["--write"],
+                S("trader-risk", "check.py")):
+        code, out = _run(cmd)
+        log.append({"cmd": os.path.basename(cmd[1]), "code": code, "out": out[-600:]})
+        if code not in (0, 1) and "check.py" not in cmd[1]:
+            notify("%s: entrata scattata" % symbol, "Non sono riuscito a preparare l'ordine (%s). Guarda la dashboard."
+                   % os.path.basename(cmd[1]), url="/#segnali", tag="entry-" + symbol)
+            return {"log": log}
+    risk = common.read_json("trader/state/risk.json", {}) or {}
+    orders = (common.read_json("trader/orders.json", {}) or {}).get("orders", [])
+    tm = common.read_json("trader/timemachine.json", {}) or {}
+    mc = tm.get("mc") or {}
+    res = (risk.get("results") or [{}])[0]
+    if orders and res.get("verdict") == "PASS":
+        o = orders[0]
+        odds = (" Probabilità: target %d%%, stop %d%%." % (round(mc["p_target"] * 100), round(mc["p_stop"] * 100))
+                if mc.get("p_target") is not None else "")
+        notify("Ordine pronto: %s" % symbol, "Compra %s %s a mercato, stop %s, target %s.%s" % (
+            o["qty"], symbol, o.get("stop_loss_stop_price"), o.get("take_profit_limit_price"), odds),
+            url="/#oggi", tag="order-" + symbol, urgent=True)
+    else:
+        why = "; ".join(res.get("reasons") or []) or "nessun ordine possibile con le tue regole"
+        notify("%s: entrata scattata ma bloccata" % symbol, why[:180], url="/#segnali", tag="entry-" + symbol)
+    return {"log": log, "verdict": res.get("verdict")}
 
 
 def _parse(out):
@@ -169,22 +216,33 @@ def handle(kind, out, now):
         feed["market"], feed["checked"] = doc.get("market"), stamp
         common.write_json(ALERT_FEED, feed)
         for r in rings:
-            notify("ALERT " + str(r.get("message", r)))
+            notify("Avviso di prezzo", str(r.get("message", r)), url="/#notizie", tag="alert")
     elif kind == "entries":
         old = common.read_json(ENTRY_SCAN, {}) or {}
         before = {r["symbol"] for r in old.get("rows", []) if (r.get("result") or {}).get("status") == "triggered"}
         rows = doc if isinstance(doc, list) else []
         common.write_json(ENTRY_SCAN, {"checked": stamp, "rows": rows})
-        for r in rows:
-            res = r.get("result") or {}
-            if res.get("status") == "triggered" and r["symbol"] not in before:
-                t = res.get("trigger") or {}
-                notify("ENTRATA %s: chiusura sopra %s a %s (%s). Pianifica stop e target prima di comprare." % (
-                    r["symbol"], res.get("level"), t.get("price"), t.get("time")))
+        fired = [r for r in rows if (r.get("result") or {}).get("status") == "triggered" and r["symbol"] not in before]
+        # strongest breakout first; one trade at a time, so only the first one gets an order
+        fired.sort(key=lambda r: -float(((r.get("result") or {}).get("last") or {}).get("vs_level_pct") or 0))
+        if fired:
+            autopilot(fired[0]["symbol"], now)
+        for r in fired[1:]:
+            notify("Entrata anche su %s" % r["symbol"], "Una sola operazione alla volta: questa la trovi nei Segnali.",
+                   url="/#segnali", tag="entry-" + r["symbol"])
     elif kind == "propsim":
         for t in (doc.get("result") or {}).get("closed", []):
-            notify("Sfida simulata: chiusa %s %s a %s (%s), %+.2f $" % (
-                t["symbol"], t["qty"], t["exit"], t["reason"], t["pnl"]))
+            notify("%s chiusa: %+.2f $" % (t["symbol"], t["pnl"]), "%s azioni uscite a %s (%s)." % (
+                t["qty"], t["exit"], t["reason"]), url="/#risultati", tag="closed-%s" % t.get("id"))
+        st = (doc.get("summary") or {}).get("status")
+        if st in ("superata", "fallita"):
+            old = common.read_json(STATE, {}) or {}
+            if old.get("sim_status_notified") != st:
+                notify("Sfida %s" % st, (doc.get("summary") or {}).get("status_reason", ""), url="/#oggi", tag="sim")
+                with _lock:
+                    cur = common.read_json(STATE, {"jobs": {}}) or {"jobs": {}}
+                    cur["sim_status_notified"] = st
+                    common.write_json(STATE, cur)
 
 
 # ---------------------------------------------------------------- running

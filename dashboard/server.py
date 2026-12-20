@@ -28,6 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common  # noqa: E402
 import propsim  # noqa: E402
+import push  # noqa: E402
 import scheduler  # noqa: E402
 
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
@@ -40,6 +41,11 @@ FILES = {
     "propfirm": propsim.RULES_PATH, "propsim": propsim.STATE_PATH,
 }
 _sim_lock = threading.Lock()
+# app shell files a browser fetches without the password (no data in them)
+PUBLIC = {"/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
+          "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+          "/icon.svg": ("icon.svg", "image/svg+xml"), "/icon-192.png": ("icon-192.png", "image/png"),
+          "/icon-512.png": ("icon-512.png", "image/png")}
 
 
 def now_utc():
@@ -84,6 +90,7 @@ def build_state():
                       "pending": propsim.pending_orders(d["orders"], d["risk"], sim, today)}
     else:
         out["sim"] = None
+    out["push"] = {"available": push.available(), "devices": len(push.subscriptions())}
     out["jobs"] = []
     for j in scheduler.JOBS:
         nxt = scheduler.next_run(j, now)
@@ -173,12 +180,20 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def do_GET(self):
+        path = self.path.split("?")[0]
+        if path in PUBLIC:
+            name, ctype = PUBLIC[path]
+            with open(os.path.join(STATIC, name), "rb") as fh:
+                return self._send(200, fh.read(), ctype)
         if not self._guard():
             return
-        path = self.path.split("?")[0]
         if path in ("/", "/index.html"):
             with open(os.path.join(STATIC, "index.html"), "rb") as fh:
                 return self._send(200, fh.read(), "text/html; charset=utf-8")
+        if path == "/api/push/key":
+            if not push.available():
+                return self._send(503, {"error": "sulla VPS manca python3-cryptography"})
+            return self._send(200, {"key": push.public_key()})
         if path == "/api/state":
             try:
                 return self._send(200, build_state())
@@ -203,6 +218,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, "result": sim_action("confirm", body)})
             if path == "/api/sim/close":
                 return self._send(200, {"ok": True, "result": sim_action("close", body)})
+            if path == "/api/push/subscribe":
+                try:
+                    n = push.subscribe(body.get("subscription"), body.get("label", ""))
+                except ValueError as e:
+                    return self._send(400, {"error": str(e)})
+                return self._send(200, {"ok": True, "devices": n})
+            if path == "/api/push/test":
+                res = push.send("Notifiche attive", "Da ora i segnali arrivano qui.", url="/#oggi", tag="test")
+                return self._send(200 if res["sent"] else 502, dict(res, error="; ".join(res["errors"]) or None))
             if path == "/api/run":
                 job = next((j for j in scheduler.JOBS if j["name"] == body.get("job")), None)
                 if not job:

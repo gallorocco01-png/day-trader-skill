@@ -16,6 +16,7 @@ from _load import FIX, ROOT
 sys.path.insert(0, os.path.join(ROOT, "dashboard"))
 import common  # noqa: E402
 import propsim  # noqa: E402
+import push  # noqa: E402
 import scheduler  # noqa: E402
 
 QUOTES = os.path.join(FIX, "trader-alerts")
@@ -131,6 +132,50 @@ class Clock(unittest.TestCase):
     def test_no_job_can_place_an_order(self):
         for j in scheduler.JOBS:
             self.assertNotIn("trader-broker", " ".join(j["cmd"]), j["name"])
+
+
+class Push(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.cwd = os.getcwd()
+        os.chdir(self.dir)
+
+    def tearDown(self):
+        os.chdir(self.cwd)
+        shutil.rmtree(self.dir)
+
+    @unittest.skipUnless(push.available(), "cryptography not installed")
+    def test_a_browser_can_decrypt_the_message(self):
+        # play the browser: its own key pair and auth secret, then RFC 8291 decryption
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+        ua = ec.generate_private_key(ec.SECP256R1())
+        ua_pub = ua.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+        auth = os.urandom(16)
+        keys = {"p256dh": base64.urlsafe_b64encode(ua_pub).rstrip(b"=").decode(),
+                "auth": base64.urlsafe_b64encode(auth).rstrip(b"=").decode()}
+        body = push.encrypt(keys, b'{"title":"Ordine pronto"}')
+        salt, idlen = body[:16], body[20]
+        as_pub = body[21:21 + idlen]
+        shared = ua.exchange(ec.ECDH(), ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), as_pub))
+        ikm = HKDF(hashes.SHA256(), 32, auth, b"WebPush: info\x00" + ua_pub + as_pub).derive(shared)
+        cek = HKDF(hashes.SHA256(), 16, salt, b"Content-Encoding: aes128gcm\x00").derive(ikm)
+        nonce = HKDF(hashes.SHA256(), 12, salt, b"Content-Encoding: nonce\x00").derive(ikm)
+        plain = AESGCM(cek).decrypt(nonce, body[21 + idlen:], None)
+        self.assertEqual(plain, b'{"title":"Ordine pronto"}\x02')
+
+    @unittest.skipUnless(push.available(), "cryptography not installed")
+    def test_vapid_key_is_kept_and_subscriptions_checked(self):
+        k1 = push.public_key()
+        self.assertEqual(k1, push.public_key())
+        self.assertEqual(len(base64.urlsafe_b64decode(k1 + "=")), 65)
+        with self.assertRaises(ValueError):
+            push.subscribe({"endpoint": "http://evil", "keys": {"p256dh": "x", "auth": "y"}})
+        sub = {"endpoint": "https://push.example/abc", "keys": {"p256dh": "x", "auth": "y"}}
+        self.assertEqual(push.subscribe(sub), 1)
+        self.assertEqual(push.subscribe(sub), 1)  # same device twice is one device
 
 
 class Server(unittest.TestCase):

@@ -12,7 +12,7 @@ DATA=/var/lib/trader
 ENVF=/etc/trader-dashboard.env
 
 [ "$(id -u)" = 0 ] || { echo "Esegui con sudo."; exit 1; }
-command -v python3 >/dev/null || apt-get install -y python3
+apt-get install -y -q python3 python3-cryptography >/dev/null
 python3 -c 'import sys; assert sys.version_info >= (3, 8)' || { echo "Serve Python 3.8 o più recente."; exit 1; }
 
 echo "== Utente e cartelle"
@@ -41,15 +41,12 @@ PY
 fi
 chown -R trader:trader "$DATA"
 
-echo "== Password e notifiche ($ENVF)"
+echo "== Password ($ENVF)"
 if [ ! -f "$ENVF" ]; then
   PW="$(python3 -c 'import secrets; print(secrets.token_urlsafe(18))')"
   cat > "$ENVF" <<ENV
 # Password della dashboard (nome utente: qualsiasi)
 DASH_PASSWORD=$PW
-# Notifiche Telegram (facoltative): token da @BotFather, chat id da @userinfobot
-TELEGRAM_BOT_TOKEN=
-TELEGRAM_CHAT_ID=
 # Identità per la SEC (news 8-K): "Nome Cognome email"
 SEC_USER_AGENT=
 ENV

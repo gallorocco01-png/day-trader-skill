@@ -207,6 +207,20 @@ class Authorize(unittest.TestCase):
         self.assertEqual(st["signals"]["EURUSD"]["london"]["status"], "non usata questa settimana")
 
 
+class SeparateApp(unittest.TestCase):
+    def test_forex_app_files_are_served_and_notifications_open_it(self):
+        import server
+        for path in ("/forex.webmanifest", "/icon-forex.svg", "/icon-forex-192.png", "/icon-forex-512.png"):
+            name = server.PUBLIC[path][0]
+            self.assertTrue(os.path.exists(os.path.join(server.STATIC, name)), name)
+        self.assertIn("/forex", server.PAGES)
+        with open(os.path.join(server.STATIC, "forex.webmanifest")) as fh:
+            m = json.load(fh)
+        self.assertEqual((m["start_url"], m["scope"], m["short_name"]), ("/forex", "/forex", "Forex"))
+        with open(os.path.join(ROOT, "dashboard", "scheduler.py")) as fh:
+            self.assertNotIn("/#forex", fh.read())
+
+
 class Offline(unittest.TestCase):
     def test_cli_tick_offline_opens_by_itself(self):
         tmp = tempfile.mkdtemp()

@@ -1,0 +1,19 @@
+[Unit]
+Description=Trader dashboard (read-only, simulated challenge)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=trader
+WorkingDirectory=/var/lib/trader
+EnvironmentFile=/etc/trader-dashboard.env
+ExecStart=/usr/bin/python3 /opt/day-trader-skill/dashboard/server.py --host 127.0.0.1 --port 8765
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/trader
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""The trading dashboard: one page that shows what the skills wrote.
+
+    python3 dashboard/server.py                      # http://127.0.0.1:8765
+    DASH_PASSWORD=... python3 dashboard/server.py --host 0.0.0.0
+
+Run it in the folder that holds trader/ (the scheduler's folder). Standard
+library only. It reads the skills' files and the simulated challenge; the only
+things it can change are the simulated account (confirm or close a simulated
+position, after you type CONFERMO) and "run this job now". It has no broker
+connection and cannot place a real order.
+
+Listening beyond 127.0.0.1 requires DASH_PASSWORD (HTTP Basic, any user name).
+Prefer keeping it on 127.0.0.1 and opening it through an SSH tunnel or
+Tailscale: see dashboard/LEGGIMI.md.
+"""
+
+import argparse
+import base64
+import datetime
+import hmac
+import json
+import os
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import common  # noqa: E402
+import propsim  # noqa: E402
+import push  # noqa: E402
+import scheduler  # noqa: E402
+
+STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+FILES = {
+    "watchlist": "trader/watchlist.json", "entry": "trader/entry.json", "plan": "trader/plan.json",
+    "timemachine": "trader/timemachine.json", "orders": "trader/orders.json", "risk": "trader/state/risk.json",
+    "broker": "trader/state/broker.json", "prices": "trader/prices.json", "alerts": "trader/alerts.json",
+    "config": "trader/config.json", "portfolio": "trader/portfolio.json", "news": scheduler.NEWS_FEED,
+    "alert_feed": scheduler.ALERT_FEED, "entry_scan": scheduler.ENTRY_SCAN, "scheduler": scheduler.STATE,
+    "propfirm": propsim.RULES_PATH, "propsim": propsim.STATE_PATH,
+}
+_sim_lock = threading.Lock()
+# app shell files a browser fetches without the password (no data in them)
+PUBLIC = {"/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
+          "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+          "/icon.svg": ("icon.svg", "image/svg+xml"), "/icon-192.png": ("icon-192.png", "image/png"),
+          "/icon-512.png": ("icon-512.png", "image/png")}
+
+
+def now_utc():
+    return common.parse_now(os.environ.get("DASH_NOW")) if os.environ.get("DASH_NOW") else common.utcnow()
+
+
+def _mtime(path):
+    try:
+        ts = datetime.datetime.fromtimestamp(int(os.path.getmtime(path)), datetime.timezone.utc)
+        return common.iso_z(ts.replace(tzinfo=None))
+    except OSError:
+        return None
+
+
+def build_state():
+    now = now_utc()
+    d = {k: common.read_json(p) for k, p in FILES.items()}
+    out = {"now": common.iso_z(now), "market": common.market_status(now),
+           "files": {k: _mtime(p) for k, p in FILES.items()}}
+    out.update({k: d[k] for k in ("watchlist", "entry", "plan", "orders", "risk", "prices", "alerts", "config",
+                                  "entry_scan", "scheduler", "propfirm")})
+    tm = d["timemachine"]
+    if tm:
+        tm = dict(tm)
+        hist = dict(tm.get("history") or {})
+        hist["trades"] = (hist.get("trades") or [])[-40:]
+        tm["history"] = hist
+    out["timemachine"] = tm
+    b = d["broker"] or {}
+    out["broker"] = {"orders": (b.get("orders") or [])[-20:], "fills": (b.get("fills") or [])[-20:]}
+    news = d["news"] or {}
+    out["news"] = {"checked": news.get("checked"), "moves": news.get("moves", []), "items": news.get("items", [])[:60]}
+    af = d["alert_feed"] or {}
+    out["alert_feed"] = {"checked": af.get("checked"), "rings": af.get("rings", [])[:40]}
+    sim = d["propsim"]
+    if sim and d["propfirm"]:
+        rules = propsim.load_rules()
+        today = out["market"]["date"]
+        out["sim"] = {"summary": propsim.summary(sim, rules), "positions": sim["positions"],
+                      "closed": sim["closed"][-60:][::-1], "curve": sim["curve"], "events": sim["events"][-30:][::-1],
+                      "days": sim["days"],
+                      "pending": propsim.pending_orders(d["orders"], d["risk"], sim, today)}
+    else:
+        out["sim"] = None
+    out["push"] = {"available": push.available(), "devices": len(push.subscriptions())}
+    out["jobs"] = []
+    for j in scheduler.JOBS:
+        nxt = scheduler.next_run(j, now)
+        out["jobs"].append({"name": j["name"], "label": j["label"], "next_utc": common.iso_z(nxt) if nxt else None,
+                            "when": ", ".join(j["at"]) if j.get("at") else
+                            "ogni %d min, %s-%s" % (j["every"], j["from"], j["to"])})
+    nxt_open = out["market"].get("next_open")
+    if nxt_open:
+        al = common.alerts()
+        out["market"]["next_open_utc"] = common.iso_z(al.eastern_to_utc(
+            datetime.datetime.strptime(nxt_open, "%Y-%m-%d %H:%M")))
+    if out["market"].get("closes"):
+        al = common.alerts()
+        out["market"]["closes_utc"] = common.iso_z(al.eastern_to_utc(datetime.datetime.strptime(
+            out["market"]["date"] + " " + out["market"]["closes"], "%Y-%m-%d %H:%M")))
+    return out
+
+
+def sim_action(kind, body):
+    now = now_utc()
+    offline = os.environ.get("DASH_OFFLINE_QUOTES")
+    with _sim_lock:
+        rules = propsim.load_rules()
+        state = propsim.load_state()
+        if kind == "confirm":
+            orders_doc = common.read_json("trader/orders.json", {})
+            risk_doc = common.read_json("trader/state/risk.json", {})
+            idx = int(body.get("index", 0))
+            cand = next((c for c in propsim.pending_orders(orders_doc, risk_doc, state, "") if c["index"] == idx), None)
+            if not cand:
+                raise propsim.SimError("non c'è un ordine %d" % idx)
+            sym = cand["order"]["symbol"].upper()
+            px, errors = propsim.quotes([sym], offline)
+            res = propsim.confirm(state, rules, orders_doc, risk_doc, idx, str(body.get("typed", "")).strip(),
+                                  {"price": px[sym]} if sym in px else None, now)
+        elif kind == "close":
+            pid = int(body.get("id", 0))
+            pos = next((p for p in state["positions"] if p["id"] == pid), None)
+            if not pos:
+                raise propsim.SimError("nessuna posizione %d" % pid)
+            px, _ = propsim.quotes([pos["symbol"]], offline)
+            res = propsim.close_manual(state, rules, pid, px.get(pos["symbol"]), now)
+        else:
+            raise propsim.SimError("azione sconosciuta")
+        common.write_json(propsim.STATE_PATH, state)
+        return res
+
+
+class Handler(BaseHTTPRequestHandler):
+    password = None
+    server_version = "TraderDashboard/1"
+
+    def log_message(self, fmt, *args):
+        if os.environ.get("DASH_LOG"):
+            super().log_message(fmt, *args)
+
+    def _authed(self):
+        if not self.password:
+            return True
+        h = self.headers.get("Authorization", "")
+        if h.startswith("Basic "):
+            try:
+                _, _, pw = base64.b64decode(h[6:]).decode("utf-8").partition(":")
+            except Exception:
+                return False
+            return hmac.compare_digest(pw.encode(), self.password.encode())
+        return False
+
+    def _send(self, code, body, ctype="application/json; charset=utf-8"):
+        data = body if isinstance(body, bytes) else json.dumps(body).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _guard(self):
+        if self._authed():
+            return True
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="trader", charset="UTF-8"')
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return False
+
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        if path in PUBLIC:
+            name, ctype = PUBLIC[path]
+            with open(os.path.join(STATIC, name), "rb") as fh:
+                return self._send(200, fh.read(), ctype)
+        if not self._guard():
+            return
+        if path in ("/", "/index.html"):
+            with open(os.path.join(STATIC, "index.html"), "rb") as fh:
+                return self._send(200, fh.read(), "text/html; charset=utf-8")
+        if path == "/api/push/key":
+            if not push.available():
+                return self._send(503, {"error": "sulla VPS manca python3-cryptography"})
+            return self._send(200, {"key": push.public_key()})
+        if path == "/api/state":
+            try:
+                return self._send(200, build_state())
+            except Exception as e:
+                return self._send(500, {"error": str(e)})
+        self._send(404, {"error": "not found"})
+
+    def do_POST(self):
+        if not self._guard():
+            return
+        # a custom header a cross-site form cannot set: blocks requests forged by other pages
+        if self.headers.get("X-Trader-Dashboard") != "1":
+            return self._send(403, {"error": "richiesta non valida"})
+        try:
+            n = min(int(self.headers.get("Content-Length") or 0), 10000)
+            body = json.loads(self.rfile.read(n) or b"{}")
+        except ValueError:
+            return self._send(400, {"error": "JSON non valido"})
+        path = self.path.split("?")[0]
+        try:
+            if path == "/api/sim/confirm":
+                return self._send(200, {"ok": True, "result": sim_action("confirm", body)})
+            if path == "/api/sim/close":
+                return self._send(200, {"ok": True, "result": sim_action("close", body)})
+            if path == "/api/push/subscribe":
+                try:
+                    n = push.subscribe(body.get("subscription"), body.get("label", ""))
+                except ValueError as e:
+                    return self._send(400, {"error": str(e)})
+                return self._send(200, {"ok": True, "devices": n})
+            if path == "/api/push/test":
+                res = push.send("Notifiche attive", "Da ora i segnali arrivano qui.", url="/#oggi", tag="test")
+                return self._send(200 if res["sent"] else 502, dict(res, error="; ".join(res["errors"]) or None))
+            if path == "/api/run":
+                job = next((j for j in scheduler.JOBS if j["name"] == body.get("job")), None)
+                if not job:
+                    return self._send(400, {"error": "job sconosciuto"})
+                threading.Thread(target=scheduler.run_job, args=(job,), daemon=True).start()
+                return self._send(200, {"ok": True, "started": job["name"]})
+        except propsim.SimError as e:
+            return self._send(400, {"error": str(e)})
+        self._send(404, {"error": "not found"})
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="Trading dashboard (read-only toward any broker).")
+    ap.add_argument("--host", default=os.environ.get("DASH_HOST", "127.0.0.1"))
+    ap.add_argument("--port", type=int, default=int(os.environ.get("DASH_PORT", "8765")))
+    a = ap.parse_args(argv)
+    Handler.password = os.environ.get("DASH_PASSWORD") or None
+    if a.host not in ("127.0.0.1", "localhost", "::1") and not Handler.password:
+        print("server.py: per ascoltare su %s serve DASH_PASSWORD" % a.host, file=sys.stderr)
+        return 2
+    srv = ThreadingHTTPServer((a.host, a.port), Handler)
+    print("Dashboard su http://%s:%d (cartella %s)" % (a.host, a.port, os.getcwd()), flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

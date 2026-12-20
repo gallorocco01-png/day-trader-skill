@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#111214">
+<title>Trader</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Trader">
+<style>
+:root {
+  color-scheme: light;
+  --page: #f4f5f7; --surface: #ffffff; --surface2: #f8f9fa; --ink: #191919; --ink2: #666666; --ink3: #8a8a8a;
+  --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.09);
+  --blue: #257de0; --blue-wash: rgba(37,125,224,0.10); --band1: rgba(37,125,224,0.12); --band2: rgba(37,125,224,0.26);
+  --good: #0aac23; --good-text: #006c10; --good-wash: rgba(10,172,35,0.10);
+  --warning: #fbb315; --warn-text: #8a5a00; --warn-wash: rgba(251,179,21,0.14);
+  --critical: #dc3c3d; --crit-text: #b42324; --crit-wash: rgba(220,60,61,0.10);
+  --shadow: 0 1px 2px rgba(0,0,0,.04), 0 4px 16px rgba(0,0,0,.04);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #17181a; --surface2: #1e1f22; --ink: #efefef; --ink2: #9c9c9c; --ink3: #767676;
+    --grid: #2c2d30; --axis: #474747; --border: rgba(255,255,255,0.08);
+    --blue: #338ced; --blue-wash: rgba(51,140,237,0.14); --band1: rgba(51,140,237,0.14); --band2: rgba(51,140,237,0.30);
+    --good: #0aac23; --good-text: #53c556; --good-wash: rgba(10,172,35,0.14);
+    --warning: #fbb315; --warn-text: #fbc54a; --warn-wash: rgba(251,179,21,0.12);
+    --critical: #dc3c3d; --crit-text: #f07071; --crit-wash: rgba(220,60,61,0.14);
+    --shadow: none;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--page); color: var(--ink); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+a { color: var(--blue); }
+.top { position: sticky; top: 0; z-index: 10; background: var(--surface); border-bottom: 1px solid var(--border); }
+.bar { max-width: 1120px; margin: 0 auto; padding: 10px 20px 0; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.brand { font-weight: 700; font-size: 18px; letter-spacing: -.01em; }
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 12.5px; background: var(--surface2); color: var(--ink2); white-space: nowrap; }
+.pill .dot { width: 8px; height: 8px; border-radius: 50%; }
+.spacer { flex: 1; }
+nav { max-width: 1120px; margin: 0 auto; padding: 0 12px; display: flex; gap: 2px; overflow-x: auto; }
+nav a { padding: 12px 12px 10px; color: var(--ink2); text-decoration: none; font-weight: 500; border-bottom: 2px solid transparent; white-space: nowrap; }
+nav a.on { color: var(--ink); border-bottom-color: var(--blue); }
+nav a .badge { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 9px; background: var(--blue); color: #fff; font-size: 11px; text-align: center; line-height: 18px; }
+main { max-width: 1120px; margin: 0 auto; padding: 20px 20px 80px; }
+.view { display: none; gap: 16px; }
+.view.on { display: grid; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px; box-shadow: var(--shadow); min-width: 0; }
+.card h2 { font-size: 13px; font-weight: 600; color: var(--ink2); text-transform: uppercase; letter-spacing: .04em; margin: 0 0 12px; }
+.cols { display: grid; gap: 16px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.cols2 { display: grid; gap: 16px; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+@media (max-width: 860px) { .cols, .cols2 { grid-template-columns: 1fr; } }
+.hero-k { color: var(--ink2); font-size: 14px; }
+.hero-v { font-size: 40px; font-weight: 700; letter-spacing: -.02em; line-height: 1.1; margin: 2px 0 4px; }
+.hero-s { font-size: 16px; }
+.up { color: var(--good-text); } .down { color: var(--crit-text); } .muted { color: var(--ink2); } .small { font-size: 13px; }
+.status { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 999px; font-weight: 600; font-size: 13px; }
+.s-run { background: var(--blue-wash); color: var(--blue); } .s-ok { background: var(--good-wash); color: var(--good-text); } .s-ko { background: var(--crit-wash); color: var(--crit-text); }
+.track { position: relative; margin: 34px 0 32px; height: 12px; }
+.track .rail { position: absolute; inset: 0; border-radius: 6px; overflow: hidden; display: flex; gap: 2px; }
+.track .rail div { height: 100%; }
+.track .mark { position: absolute; top: -7px; width: 4px; height: 26px; margin-left: -2px; border-radius: 2px; background: var(--ink); box-shadow: 0 0 0 2px var(--surface); }
+.track .tick { position: absolute; top: 18px; font-size: 12px; color: var(--ink2); transform: translateX(-50%); white-space: nowrap; }
+.track .tick.l { transform: none; } .track .tick.r { transform: translateX(-100%); }
+.track .flag { position: absolute; top: -30px; transform: translateX(-50%); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.rule { display: flex; gap: 12px; align-items: flex-start; }
+.rule .ic { flex: none; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; font-weight: 700; }
+.rule .t { font-weight: 600; }
+.rule .meter { height: 6px; border-radius: 3px; background: var(--grid); margin: 8px 0 4px; overflow: hidden; }
+.rule .meter div { height: 100%; border-radius: 3px; }
+.i-ok { background: var(--good-wash); color: var(--good-text); } .i-warn { background: var(--warn-wash); color: var(--warn-text); }
+.i-ko { background: var(--crit-wash); color: var(--crit-text); } .i-info { background: var(--blue-wash); color: var(--blue); }
+.todo { display: flex; gap: 16px; align-items: flex-start; }
+.todo .big { font-size: 20px; font-weight: 650; margin: 0 0 4px; }
+.todo .ic { flex: none; width: 48px; height: 48px; border-radius: 14px; display: grid; place-items: center; font-size: 22px; }
+.ticket { margin-top: 12px; padding: 14px 16px; border-radius: 12px; background: var(--surface2); border: 1px solid var(--border); color: var(--ink); }
+.ticket .line { font-size: 18px; font-weight: 650; }
+.ticket .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; margin-top: 10px; }
+.ticket .grid .k { font-size: 12px; color: var(--ink2); } .ticket .grid .v { font-weight: 600; font-variant-numeric: tabular-nums; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+button { font: inherit; font-size: 14px; padding: 7px 14px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface); color: var(--ink); cursor: pointer; }
+button:hover { background: var(--surface2); }
+button.primary { background: var(--blue); color: #fff; border-color: transparent; }
+button.seg { padding: 4px 10px; font-size: 12.5px; border-radius: 7px; }
+button.seg.on { background: var(--ink); color: var(--surface); border-color: transparent; }
+button:disabled { opacity: .45; cursor: not-allowed; }
+input[type=text] { font: inherit; padding: 7px 10px; border-radius: 9px; border: 1px solid var(--axis); background: var(--surface); color: var(--ink); width: 160px; }
+.head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; flex-wrap: wrap; }
+.head h2 { margin: 0; }
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; overflow: visible; }
+.tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--border); border-radius: 9px; padding: 7px 10px; font-size: 12.5px; box-shadow: 0 6px 20px rgba(0,0,0,.18); display: none; white-space: nowrap; z-index: 3; }
+.tip b { font-size: 14px; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; color: var(--ink2); margin-top: 8px; }
+.legend i { display: inline-block; width: 12px; height: 4px; border-radius: 2px; margin-right: 6px; vertical-align: 3px; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--grid); }
+th { font-size: 12px; color: var(--ink2); font-weight: 500; }
+td.n, th.n { text-align: right; }
+.scroll { overflow: auto; max-height: 460px; }
+.empty { color: var(--ink2); padding: 6px 0; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; }
+.stat .k { font-size: 12.5px; color: var(--ink2); } .stat .v { font-size: 24px; font-weight: 650; }
+.odds { display: flex; height: 30px; border-radius: 8px; overflow: hidden; gap: 2px; margin: 6px 0; }
+.odds div { display: flex; align-items: center; justify-content: center; color: #fff; font-size: 12.5px; font-weight: 600; min-width: 0; overflow: hidden; }
+.news { list-style: none; padding: 0; margin: 0; }
+.news li { padding: 10px 0; border-bottom: 1px solid var(--grid); }
+.news .meta { font-size: 12.5px; color: var(--ink2); }
+.tag { font-size: 11px; padding: 1px 7px; border-radius: 5px; background: var(--surface2); color: var(--ink2); margin-left: 4px; }
+.sym { font-weight: 700; }
+details summary { cursor: pointer; color: var(--ink2); font-size: 12.5px; }
+pre { white-space: pre-wrap; font-size: 11.5px; color: var(--ink2); margin: 4px 0 0; max-height: 160px; overflow: auto; }
+.err { color: var(--crit-text); }
+.note { font-size: 12.5px; color: var(--ink2); margin-top: 10px; }
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="bar">
+    <span class="brand">Trader</span>
+    <span class="pill" title="Questa pagina non è collegata a nessun broker">Simulazione</span>
+    <span class="pill" id="mkt">…</span>
+    <span class="spacer"></span>
+    <button id="notif-btn" class="primary" hidden>🔔 Attiva notifiche</button>
+    <span class="small muted" id="updated"></span>
+  </div>
+  <nav id="tabs">
+    <a href="#oggi" data-tab="oggi">Oggi</a>
+    <a href="#segnali" data-tab="segnali">Segnali<span class="badge" id="b-sig" hidden></span></a>
+    <a href="#risultati" data-tab="risultati">Risultati</a>
+    <a href="#notizie" data-tab="notizie">Notizie<span class="badge" id="b-news" hidden></span></a>
+    <a href="#sistema" data-tab="sistema">Sistema</a>
+  </nav>
+</div>
+<main>
+  <div class="view" id="v-oggi">
+    <div class="card" id="hero"></div>
+    <div class="card" id="todo"></div>
+    <div class="cols" id="rules"></div>
+    <div class="card"><div class="head"><h2>Andamento del conto</h2><span class="spacer"></span><span id="eq-range"></span></div><div class="chart" id="eq"></div></div>
+  </div>
+  <div class="view" id="v-segnali">
+    <div class="cols2"><div class="card" id="plan"></div><div class="card" id="odds"></div></div>
+    <div class="card"><div class="head"><h2>Come potrebbe andare il resto della giornata</h2></div><div class="chart" id="fan"></div></div>
+    <div class="card" id="watch"></div>
+  </div>
+  <div class="view" id="v-risultati">
+    <div class="card" id="stats"></div>
+    <div class="card"><div class="head"><h2>Guadagno o perdita per giorno</h2></div><div class="chart" id="daily"></div></div>
+    <div class="card" id="trades"></div>
+  </div>
+  <div class="view" id="v-notizie">
+    <div class="cols2"><div class="card" id="news"></div><div class="card" id="alerts"></div></div>
+  </div>
+  <div class="view" id="v-sistema">
+    <div class="card" id="notif"></div>
+    <div class="card" id="jobs"></div>
+    <div class="card" id="rulesraw"></div>
+  </div>
+</main>
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+const fmt = (x, d = 2) => x == null || isNaN(x) ? "–" : Number(x).toLocaleString("it-IT", {minimumFractionDigits: d, maximumFractionDigits: d});
+const usd = (x, sign, d = 2) => x == null ? "–" : (sign && x > 0 ? "+" : x < 0 ? "−" : "") + fmt(Math.abs(x), d) + " $";
+const pct = (x, sign) => x == null ? "–" : (sign && x > 0 ? "+" : x < 0 ? "−" : "") + fmt(Math.abs(x), 1) + " %";
+const cls = (x) => x > 0 ? "up" : x < 0 ? "down" : "";
+const itTime = (iso) => iso ? new Date(iso).toLocaleTimeString("it-IT", {hour: "2-digit", minute: "2-digit"}) : "–";
+const itDate = (iso) => iso ? new Date(iso).toLocaleDateString("it-IT", {day: "numeric", month: "short"}) : "–";
+const itWhen = (iso) => {
+  if (!iso) return "–";
+  const d = new Date(iso), now = new Date(), t = itTime(iso);
+  const days = Math.round((new Date(d.toDateString()) - new Date(now.toDateString())) / 864e5);
+  return days === 0 ? "oggi alle " + t : days === 1 ? "domani alle " + t : days === -1 ? "ieri alle " + t
+    : d.toLocaleDateString("it-IT", {weekday: "long", day: "numeric", month: "short"}) + " alle " + t;
+};
+function ago(iso) {
+  if (!iso) return "mai";
+  const s = Math.round((Date.now() - Date.parse(iso)) / 1000);
+  if (s < 90) return "adesso"; if (s < 5400) return Math.round(s / 60) + " min fa";
+  if (s < 172800) return Math.round(s / 3600) + " ore fa"; return Math.round(s / 86400) + " giorni fa";
+}
+let D = null, busy = false, eqRange = "tutto";
+const typed = {};
+
+async function post(url, body) {
+  const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json", "X-Trader-Dashboard": "1"}, body: JSON.stringify(body)});
+  const j = await r.json().catch(() => ({error: "risposta non valida"}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+
+/* ------------------------------------------------------------ chart helpers */
+function svgEl(box, W, H, inner) {
+  box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="height:${H}px">${inner}</svg><div class="tip"></div>`;
+  return [box.querySelector("svg"), box.querySelector(".tip")];
+}
+function niceTicks(lo, hi, n = 4) {
+  const span = hi - lo || 1, step0 = span / n, mag = Math.pow(10, Math.floor(Math.log10(step0)));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => span / s <= n) || mag * 10;
+  const out = []; for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(6));
+  return out;
+}
+function showTip(tip, svg, W, x, y, html) {
+  const r = svg.getBoundingClientRect(), sx = r.width / W;
+  tip.innerHTML = html; tip.style.display = "block";
+  const tw = tip.offsetWidth, left = x * sx + 14 + tw > r.width ? x * sx - tw - 14 : x * sx + 14;
+  tip.style.left = left + "px"; tip.style.top = Math.max(0, y - 20) + "px";
+}
+
+/* equity: line + reference lines for target, start and loss floor; hover crosshair */
+function drawEquity() {
+  const box = $("#eq"), sim = D.sim;
+  $("#eq-range").innerHTML = ["1s", "1m", "tutto"].map((r) => `<button class="seg ${eqRange === r ? "on" : ""}" data-r="${r}">${r === "1s" ? "1 settimana" : r === "1m" ? "1 mese" : "Tutto"}</button>`).join(" ");
+  $("#eq-range").querySelectorAll("button").forEach((b) => b.onclick = () => { eqRange = b.dataset.r; drawEquity(); });
+  if (!sim || (sim.curve || []).length < 2) { box.innerHTML = `<p class="empty">Il grafico compare dopo le prime operazioni.</p>`; return; }
+  const s = sim.summary;
+  let pts = sim.curve.map((p) => [Date.parse(p[0]), p[1]]);
+  const cut = {"1s": 7, "1m": 31}[eqRange];
+  if (cut) { const t0 = pts[pts.length - 1][0] - cut * 864e5; const f = pts.filter((p) => p[0] >= t0); if (f.length > 1) pts = f; }
+  const W = Math.max(320, box.clientWidth), H = 260, L = 8, R = 64, T = 12, B = 26;
+  const vals = pts.map((p) => p[1]).concat([s.target_equity, s.loss_floor, s.start_balance]);
+  let lo = Math.min(...vals), hi = Math.max(...vals); const pad = (hi - lo) * .08; lo -= pad; hi += pad;
+  // even spacing by point index keeps nights and weekends from leaving gaps
+  const x = (i) => L + (W - L - R) * i / (pts.length - 1), y = (v) => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  const ref = (v, label, color) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="${color}" stroke-width="1.5" stroke-dasharray="5 5"/>
+    <text x="${W - R + 8}" y="${y(v) + 4}" font-size="12" fill="${color}" font-weight="600">${label}</text>`;
+  const line = pts.map((p, i) => (i ? "L" : "M") + x(i).toFixed(1) + " " + y(p[1]).toFixed(1)).join("");
+  const area = line + `L${x(pts.length - 1)} ${H - B}L${x(0)} ${H - B}Z`;
+  const dayTicks = []; let lastDay = "";
+  pts.forEach((p, i) => { const d = new Date(p[0]).toDateString(); if (d !== lastDay) { lastDay = d; dayTicks.push(i); } });
+  const every = Math.ceil(dayTicks.length / Math.max(1, Math.floor((W - L - R) / 70)));
+  const xt = dayTicks.filter((_, k) => k % every === 0).map((i) => `<text x="${x(i)}" y="${H - 6}" font-size="11" fill="var(--ink2)" text-anchor="middle">${itDate(new Date(pts[i][0]).toISOString())}</text>`).join("");
+  const [svg, tip] = svgEl(box, W, H, `
+    <defs><linearGradient id="eqg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--blue)" stop-opacity=".22"/><stop offset="1" stop-color="var(--blue)" stop-opacity="0"/></linearGradient></defs>
+    <path d="${area}" fill="url(#eqg)"/>
+    ${ref(s.target_equity, "Target", "var(--good-text)")}${ref(s.start_balance, "Inizio", "var(--ink3)")}${ref(s.loss_floor, "Soglia", "var(--crit-text)")}
+    <path d="${line}" fill="none" stroke="var(--blue)" stroke-width="2.25" stroke-linejoin="round" stroke-linecap="round"/>
+    ${xt}
+    <circle cx="${x(pts.length - 1)}" cy="${y(pts[pts.length - 1][1])}" r="4.5" fill="var(--blue)" stroke="var(--surface)" stroke-width="2"/>
+    <line class="xh" y1="${T}" y2="${H - B}" stroke="var(--axis)" visibility="hidden"/>
+    <circle class="xd" r="5" fill="var(--blue)" stroke="var(--surface)" stroke-width="2" visibility="hidden"/>
+    <rect x="0" y="0" width="${W}" height="${H}" fill="transparent" class="hit"/>`);
+  const xh = svg.querySelector(".xh"), xd = svg.querySelector(".xd");
+  const move = (cx) => {
+    const r = svg.getBoundingClientRect(), px = (cx - r.left) * W / r.width;
+    const i = Math.max(0, Math.min(pts.length - 1, Math.round((px - L) / (W - L - R) * (pts.length - 1))));
+    const X = x(i), Y = y(pts[i][1]), diff = pts[i][1] - s.start_balance;
+    xh.setAttribute("x1", X); xh.setAttribute("x2", X); xh.setAttribute("visibility", "visible");
+    xd.setAttribute("cx", X); xd.setAttribute("cy", Y); xd.setAttribute("visibility", "visible");
+    showTip(tip, svg, W, X, Y * r.height / H, `<b>${usd(pts[i][1])}</b> <span class="${cls(diff)}">${usd(diff, true)}</span><br><span class="muted">${new Date(pts[i][0]).toLocaleString("it-IT", {weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"})}</span>`);
+  };
+  const hit = svg.querySelector(".hit");
+  hit.addEventListener("mousemove", (e) => move(e.clientX));
+  hit.addEventListener("touchmove", (e) => { move(e.touches[0].clientX); e.preventDefault(); }, {passive: false});
+  hit.addEventListener("mouseleave", () => { tip.style.display = "none"; xh.setAttribute("visibility", "hidden"); xd.setAttribute("visibility", "hidden"); });
+}
+
+/* daily P&L bars, hover per bar */
+function drawDaily() {
+  const box = $("#daily"), days = D.sim ? Object.entries(D.sim.days).filter(([, r]) => r.trades > 0 || r.pnl) : [];
+  if (!days.length) { box.innerHTML = `<p class="empty">Ancora nessun giorno di trading.</p>`; return; }
+  days.sort((a, b) => a[0] < b[0] ? -1 : 1);
+  const W = Math.max(320, box.clientWidth), H = 220, L = 52, R = 8, T = 10, B = 26;
+  const vals = days.map((d) => d[1].pnl), lim = D.sim.summary.daily_limit;
+  let lo = Math.min(0, ...vals, -lim), hi = Math.max(0, ...vals);
+  const pad = (hi - lo) * .08; lo -= pad; hi += pad;
+  const y = (v) => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  const slot = (W - L - R) / days.length, bw = Math.max(4, Math.min(36, slot * .62));
+  const ticks = niceTicks(lo, hi, 4);
+  let g = ticks.map((t) => `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="var(--grid)"/><text x="${L - 8}" y="${y(t) + 4}" font-size="11" text-anchor="end" fill="var(--ink2)">${fmt(t, 0)}</text>`).join("");
+  g += `<line x1="${L}" x2="${W - R}" y1="${y(0)}" y2="${y(0)}" stroke="var(--axis)"/>`;
+  g += `<line x1="${L}" x2="${W - R}" y1="${y(-lim)}" y2="${y(-lim)}" stroke="var(--crit-text)" stroke-dasharray="5 5"/><text x="${W - R}" y="${y(-lim) - 6}" font-size="11" text-anchor="end" fill="var(--crit-text)">limite giornaliero</text>`;
+  const every = Math.ceil(days.length / Math.max(1, Math.floor((W - L - R) / 60)));
+  days.forEach(([day, r], i) => {
+    const cx = L + slot * (i + .5), v = r.pnl, y0 = y(0), y1 = y(v), h = Math.max(1, Math.abs(y1 - y0));
+    const top = v >= 0 ? y1 : y0, rad = Math.min(4, bw / 2, h);
+    const color = v >= 0 ? "var(--good)" : "var(--critical)";
+    // rounded only at the data end, flat on the zero line
+    const path = v >= 0
+      ? `M${cx - bw / 2} ${y0}V${top + rad}Q${cx - bw / 2} ${top} ${cx - bw / 2 + rad} ${top}H${cx + bw / 2 - rad}Q${cx + bw / 2} ${top} ${cx + bw / 2} ${top + rad}V${y0}Z`
+      : `M${cx - bw / 2} ${y0}V${y0 + h - rad}Q${cx - bw / 2} ${y0 + h} ${cx - bw / 2 + rad} ${y0 + h}H${cx + bw / 2 - rad}Q${cx + bw / 2} ${y0 + h} ${cx + bw / 2} ${y0 + h - rad}V${y0}Z`;
+    g += `<path d="${path}" fill="${color}" class="bar" data-i="${i}"/>`;
+    if (i % every === 0) g += `<text x="${cx}" y="${H - 6}" font-size="11" text-anchor="middle" fill="var(--ink2)">${itDate(day + "T12:00:00")}</text>`;
+  });
+  g += days.map((_, i) => `<rect x="${L + slot * i}" y="0" width="${slot}" height="${H}" fill="transparent" class="hb" data-i="${i}"/>`).join("");
+  const [svg, tip] = svgEl(box, W, H, g);
+  svg.querySelectorAll(".hb").forEach((rc) => {
+    rc.addEventListener("mouseenter", () => {
+      const i = +rc.dataset.i, [day, r] = days[i];
+      svg.querySelectorAll(".bar").forEach((b) => b.style.opacity = b.dataset.i == i ? 1 : .35);
+      showTip(tip, svg, W, L + slot * (i + .5), 40, `<b class="${cls(r.pnl)}">${usd(r.pnl, true)}</b><br>${new Date(day + "T12:00:00").toLocaleDateString("it-IT", {weekday: "long", day: "numeric", month: "long"})}<br><span class="muted">${r.trades} operazion${r.trades === 1 ? "e" : "i"}${r.paused ? " · limite raggiunto" : ""}</span>`);
+    });
+  });
+  svg.addEventListener("mouseleave", () => { tip.style.display = "none"; svg.querySelectorAll(".bar").forEach((b) => b.style.opacity = 1); });
+}
+
+/* Time Machine fan: 5-95 and 25-75 bands, median, stop and target, hover per bar */
+function drawFan() {
+  const box = $("#fan"), tm = D.timemachine;
+  if (!tm || !tm.mc || !(tm.mc.bands || []).length) { box.innerHTML = `<p class="empty">Compare quando la Time Machine ha simulato un trade.</p>`; return; }
+  const b = tm.mc.bands, p = tm.plan, W = Math.max(320, box.clientWidth), H = 280, L = 52, R = 104, T = 12, B = 26;
+  const all = b.flat().concat([p.stop, p.target]);
+  let lo = Math.min(...all), hi = Math.max(...all); const pad = (hi - lo) * .06; lo -= pad; hi += pad;
+  const x = (i) => L + (W - L - R) * i / (b.length - 1), y = (v) => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  const band = (a, c) => b.map((r, i) => (i ? "L" : "M") + x(i) + " " + y(r[a])).join("") + b.map((r, i) => "L" + x(b.length - 1 - i) + " " + y(b[b.length - 1 - i][c])).join("") + "Z";
+  const med = b.map((r, i) => (i ? "L" : "M") + x(i) + " " + y(r[2])).join("");
+  const mt = /(\d+):(\d+)\s*([AP]M)?/.exec(p.entry_time || "10:15 AM") || [0, 10, 15, "AM"];
+  let hh = +mt[1]; if (mt[3] === "PM" && hh < 12) hh += 12;
+  const startMin = hh * 60 + +mt[2];
+  const lbl = (i) => { const m = startMin + i * 5; return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`; };
+  const ticks = niceTicks(lo, hi, 4);
+  let g = ticks.map((t) => `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="var(--grid)"/><text x="${L - 8}" y="${y(t) + 4}" font-size="11" text-anchor="end" fill="var(--ink2)">${fmt(t, 0)}</text>`).join("");
+  const ref = (v, label, color) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="${color}" stroke-width="1.5" stroke-dasharray="5 5"/><text x="${W - R + 8}" y="${y(v) + 4}" font-size="12" font-weight="600" fill="${color}">${label} ${fmt(v)}</text>`;
+  g += `<path d="${band(0, 4)}" fill="var(--band1)"/><path d="${band(1, 3)}" fill="var(--band2)"/>`;
+  g += ref(p.target, "Target", "var(--good-text)") + ref(p.stop, "Stop", "var(--crit-text)");
+  g += `<path d="${med}" fill="none" stroke="var(--blue)" stroke-width="2.25"/>`;
+  const every = Math.ceil(b.length / Math.max(1, Math.floor((W - L - R) / 64)));
+  for (let i = 0; i < b.length; i += every) g += `<text x="${x(i)}" y="${H - 6}" font-size="11" text-anchor="middle" fill="var(--ink2)">${lbl(i)}</text>`;
+  g += `<line class="xh" y1="${T}" y2="${H - B}" stroke="var(--axis)" visibility="hidden"/><rect class="hit" x="0" y="0" width="${W}" height="${H}" fill="transparent"/>`;
+  const [svg, tip] = svgEl(box, W, H, g);
+  const xh = svg.querySelector(".xh");
+  svg.querySelector(".hit").addEventListener("mousemove", (e) => {
+    const r = svg.getBoundingClientRect(), px = (e.clientX - r.left) * W / r.width;
+    const i = Math.max(0, Math.min(b.length - 1, Math.round((px - L) / (W - L - R) * (b.length - 1))));
+    xh.setAttribute("x1", x(i)); xh.setAttribute("x2", x(i)); xh.setAttribute("visibility", "visible");
+    showTip(tip, svg, W, x(i), 30, `<b>ore ${lbl(i)} New York</b><br>prezzo più probabile <b>${fmt(b[i][2])}</b><br><span class="muted">metà dei casi tra ${fmt(b[i][1])} e ${fmt(b[i][3])}<br>9 casi su 10 tra ${fmt(b[i][0])} e ${fmt(b[i][4])}</span>`);
+  });
+  svg.querySelector(".hit").addEventListener("mouseleave", () => { tip.style.display = "none"; xh.setAttribute("visibility", "hidden"); });
+  box.insertAdjacentHTML("beforeend", `<div class="legend"><span><i style="background:var(--blue)"></i>prezzo più probabile</span><span><i style="background:var(--band2);height:10px"></i>metà dei casi</span><span><i style="background:var(--band1);height:10px"></i>9 casi su 10</span></div>
+    <p class="note">${fmt(tm.mc.replays, 0)} giornate simulate partendo dalle candele vere di ${esc(p.symbol)} degli ultimi 60 giorni. È una simulazione, non una previsione.</p>`);
+}
+
+/* ------------------------------------------------------------ views */
+function verdictOf(s) {
+  if (s.status === "superata") return ["s-ok", "✓ Sfida superata"];
+  if (s.status === "fallita") return ["s-ko", "✕ Sfida fallita"];
+  return ["s-run", "● Sfida in corso"];
+}
+
+function renderHero() {
+  const el = $("#hero");
+  if (!D.sim) { el.innerHTML = `<p class="empty">Nessuna sfida attiva. Sulla VPS: <code>python3 dashboard/propsim.py init</code></p>`; return; }
+  const s = D.sim.summary, [vc, vt] = verdictOf(s);
+  const toTarget = s.target_equity - s.equity;
+  const sentence = s.status === "superata" ? "Hai raggiunto il target rispettando tutte le regole."
+    : s.status === "fallita" ? esc(s.status_reason)
+    : toTarget > 0 ? `Mancano <b>${usd(toTarget)}</b> al target. Puoi perdere ancora <b>${usd(s.room_to_floor)}</b> prima della soglia.`
+    : `Target raggiunto: mancano ancora ${Math.max(0, s.min_positions - s.positions_counted)} operazioni valide.`;
+  const lo = s.loss_floor, hi = s.target_equity, pos = (v) => Math.max(0, Math.min(100, (v - lo) / (hi - lo) * 100));
+  const startP = pos(s.start_balance), nowP = pos(s.equity);
+  el.innerHTML = `
+    <div class="head"><span class="status ${vc}">${vt}</span><span class="muted small">${esc(s.name)}</span></div>
+    <div class="hero-k">Il tuo conto</div>
+    <div class="hero-v">${usd(s.equity)}</div>
+    <div class="hero-s"><span class="${cls(s.profit)}" style="font-weight:600">${usd(s.profit, true)} (${pct(s.profit_pct, true)})</span> <span class="muted">da ${usd(s.start_balance, false, 0)}</span>${s.open_pnl ? ` · <span class="muted">di cui ${usd(s.open_pnl, true)} su posizioni aperte</span>` : ""}</div>
+    <div class="track" title="Dalla soglia di perdita al target">
+      <div class="rail"><div style="width:${startP}%;background:var(--crit-wash)"></div><div style="flex:1;background:var(--good-wash)"></div></div>
+      <div class="flag" style="left:${nowP}%">Sei qui</div>
+      <div class="mark" style="left:${nowP}%"></div>
+      <div class="tick l" style="left:0"><span class="down">Soglia ${usd(lo, false, 0)}</span></div>
+      <div class="tick" style="left:${startP}%">Inizio</div>
+      <div class="tick r" style="left:100%"><span class="up">Target ${usd(hi, false, 0)}</span></div>
+    </div>
+    <div class="hero-s">${sentence}</div>`;
+}
+
+function ticketHtml(c) {
+  const o = c.order, p = o.plan || {};
+  const stop = o.stop_loss_stop_price ?? p.stop, target = o.take_profit_limit_price ?? p.target;
+  return `<div class="ticket"><div class="line">Compra ${esc(o.qty)} ${esc(o.symbol)} a mercato</div>
+    <div class="grid"><div><div class="k">Stop loss</div><div class="v down">${esc(stop)}</div></div>
+      <div><div class="k">Take profit</div><div class="v up">${esc(target)}</div></div>
+      <div><div class="k">Rischio massimo</div><div class="v">${usd(p.max_loss)}</div></div>
+      <div><div class="k">Chiudi entro</div><div class="v">${esc(p.flat_by || "15:55")} NY</div></div></div>
+    <div class="row"><button data-copy="Compra ${esc(o.qty)} ${esc(o.symbol)} a mercato, stop ${esc(stop)}, target ${esc(target)}">Copia ordine</button>
+      <input type="text" placeholder="scrivi CONFERMO" data-idx="${c.index}" value="${esc(typed[c.index] || "")}" autocomplete="off">
+      <button class="primary" data-confirm="${c.index}">Registra nella simulazione</button></div>
+    <div class="note" id="pm${c.index}">Sul conto vero inserisci lo stesso ordine a mano in TraderEvolution.</div></div>`;
+}
+
+function positionHtml(p) {
+  const pnl = (p.last_price - p.entry) * p.qty, span = p.target - p.stop;
+  const at = (v) => Math.max(0, Math.min(100, (v - p.stop) / span * 100));
+  return `<div class="ticket"><div class="line">${esc(p.symbol)} · ${p.qty} azioni <span class="${cls(pnl)}" style="float:right">${usd(pnl, true)}</span></div>
+    <div class="track" style="margin:38px 6px 30px">
+      <div class="rail"><div style="width:${at(p.entry)}%;background:var(--crit-wash)"></div><div style="flex:1;background:var(--good-wash)"></div></div>
+      <div class="flag" style="left:${at(p.last_price)}%">${fmt(p.last_price)}</div><div class="mark" style="left:${at(p.last_price)}%"></div>
+      <div class="tick l" style="left:0"><span class="down">Stop ${fmt(p.stop)}</span></div><div class="tick" style="left:${at(p.entry)}%">Entrata ${fmt(p.entry)}</div>
+      <div class="tick r" style="left:100%"><span class="up">Target ${fmt(p.target)}</span></div></div>
+    <div class="row"><span class="muted small">Si chiude da sola alle ${esc(p.flat_by)} NY se non tocca stop o target.</span><span class="spacer"></span><button data-close="${p.id}">Chiudi ora</button></div></div>`;
+}
+
+function renderTodo() {
+  const el = $("#todo"), s = D.sim && D.sim.summary, m = D.market;
+  const ready = ((D.sim && D.sim.pending) || []).filter((c) => c.can_confirm);
+  const pos = (D.sim && D.sim.positions) || [];
+  const scan = D.jobs.find((j) => j.name === "scan_orb");
+  let ic = "i-info", icon = "☕", big, body = "";
+  if (s && s.status !== "attiva") { icon = s.status === "superata" ? "🏆" : "⛔"; ic = s.status === "superata" ? "i-ok" : "i-ko";
+    big = s.status === "superata" ? "Complimenti, la simulazione è superata" : "La simulazione è finita";
+    body = "Puoi ricominciarla: vedi Sistema, Regole della sfida."; }
+  else if (ready.length) { icon = "⚡"; ic = "i-warn"; big = `C'è un segnale da eseguire: ${esc(ready[0].order.symbol)}`;
+    body = "Inseriscilo subito, prima che il prezzo si allontani." + ready.map(ticketHtml).join(""); }
+  else if (pos.length) { icon = "⏳"; big = `Hai ${pos.length} posizion${pos.length === 1 ? "e aperta" : "i aperte"}: lascia lavorare stop e target`;
+    body = pos.map(positionHtml).join(""); }
+  else if (s && s.day_paused) { icon = "🛑"; ic = "i-ko"; big = "Limite di perdita di oggi raggiunto"; body = "Niente più operazioni oggi: si riparte domani."; }
+  else if (!m.open) { big = "Borsa chiusa: niente da fare";
+    body = `Riapre <b>${itWhen(m.next_open_utc)}</b> (ora italiana). Il primo controllo dei segnali è ${itWhen(scan && scan.next_utc)}.`; }
+  else { big = "Nessun segnale per ora: aspetta";
+    body = `Il prossimo controllo dei segnali è ${itWhen(scan && scan.next_utc)}. Ti arriva una notifica se scatta qualcosa.`; }
+  el.innerHTML = `<h2>Cosa fare adesso</h2><div class="todo"><div class="ic ${ic}">${icon}</div><div style="flex:1;min-width:0"><div class="big">${big}</div><div class="muted">${body}</div></div></div>`;
+  bindTickets(el);
+}
+
+function bindTickets(root) {
+  root.querySelectorAll("input[data-idx]").forEach((i) => i.addEventListener("input", () => { typed[i.dataset.idx] = i.value; }));
+  root.querySelectorAll("button[data-copy]").forEach((b) => b.onclick = async () => {
+    try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = "Copiato ✓"; } catch (e) { b.textContent = "Copia non riuscita"; }
+  });
+  root.querySelectorAll("button[data-confirm]").forEach((b) => b.onclick = async () => {
+    const idx = +b.dataset.confirm, t = (typed[idx] || "").trim(), m = $("#pm" + idx);
+    if (t !== "CONFERMO") { m.innerHTML = `<span class="err">Scrivi esattamente CONFERMO.</span>`; return; }
+    b.disabled = true; busy = true;
+    try { const r = await post("/api/sim/confirm", {index: idx, typed: t}); delete typed[idx]; m.textContent = `Registrata a ${fmt(r.result.entry)}.`; await refresh(); }
+    catch (e) { m.innerHTML = `<span class="err">${esc(e.message)}</span>`; b.disabled = false; }
+    busy = false;
+  });
+  root.querySelectorAll("button[data-close]").forEach((b) => b.onclick = async () => {
+    if (b.dataset.armed !== "1") { b.dataset.armed = "1"; b.textContent = "Confermi la chiusura?"; return; }
+    b.disabled = true; busy = true;
+    try { await post("/api/sim/close", {id: +b.dataset.close}); await refresh(); } catch (e) { b.textContent = e.message; }
+    busy = false;
+  });
+}
+
+function ruleCard(icCls, icon, title, value, used, max, color, note) {
+  const w = max > 0 ? Math.max(0, Math.min(100, used / max * 100)) : 0;
+  return `<div class="card"><div class="rule"><div class="ic ${icCls}">${icon}</div><div style="flex:1;min-width:0">
+    <div class="t">${title}</div><div class="muted small">${value}</div>
+    <div class="meter"><div style="width:${w}%;background:${color}"></div></div><div class="muted small">${note}</div></div></div></div>`;
+}
+function level(usedPct) { return usedPct >= 80 ? ["i-ko", "!", "var(--critical)"] : usedPct >= 50 ? ["i-warn", "!", "var(--warning)"] : ["i-ok", "✓", "var(--good)"]; }
+
+function renderRules() {
+  const el = $("#rules");
+  if (!D.sim) { el.innerHTML = ""; return; }
+  const s = D.sim.summary;
+  const dayPct = s.daily_limit ? s.day_loss / s.daily_limit * 100 : 0;
+  const totRoom = s.start_balance - s.loss_floor, totUsed = Math.max(0, s.start_balance - s.equity), totPct = totRoom ? totUsed / totRoom * 100 : 0;
+  const [a1, i1, c1] = level(dayPct), [a2, i2, c2] = level(totPct);
+  const posOk = s.positions_counted >= s.min_positions;
+  el.innerHTML =
+    ruleCard(a1, i1, "Perdita di oggi", `${usd(s.day_loss)} su ${usd(s.daily_limit, false, 0)} consentiti`, s.day_loss, s.daily_limit, c1,
+      s.day_paused ? "Limite raggiunto: si riparte domani" : s.daily_limit_fails ? "Superarlo fa fallire la sfida" : "Superarlo ferma il trading per oggi") +
+    ruleCard(a2, i2, "Perdita totale", `${usd(totUsed)} su ${usd(totRoom, false, 0)} consentiti`, totUsed, totRoom, c2, "Sotto la soglia la sfida è persa") +
+    ruleCard(posOk ? "i-ok" : "i-info", posOk ? "✓" : "#", "Operazioni valide", `${s.positions_counted} su ${s.min_positions} richieste`, s.positions_counted, s.min_positions || 1, posOk ? "var(--good)" : "var(--blue)",
+      `${s.trading_days} giorni di trading${s.max_days ? " · massimo " + s.max_days + " giorni" : ""}`);
+}
+
+function renderSignals() {
+  const e = D.entry, p = D.plan, tm = D.timemachine;
+  const ready = ((D.sim && D.sim.pending) || []).filter((c) => c.can_confirm).length;
+  const b = $("#b-sig"); b.hidden = !ready; b.textContent = ready;
+  const plan = $("#plan");
+  if (!e && !p) plan.innerHTML = `<h2>Ultimo segnale</h2><p class="empty">Nessun segnale ancora.</p>`;
+  else {
+    const src = p || e, rr = p ? (p.target - p.entry) / (p.entry - p.stop) : null;
+    plan.innerHTML = `<h2>Ultimo segnale</h2>
+      <div class="hero-v" style="font-size:30px">${esc(src.symbol)}</div>
+      <div class="muted">${e && e.status === "triggered" ? `Entrata scattata il ${esc(e.date)} alle ${esc(e.time)} NY a <b>${fmt(e.price)}</b>` : e ? esc(e.status) : ""}</div>
+      ${p ? `<div class="ticket"><div class="grid">
+        <div><div class="k">Entrata</div><div class="v">${fmt(p.entry)}</div></div>
+        <div><div class="k">Stop</div><div class="v down">${fmt(p.stop)}</div></div>
+        <div><div class="k">Target</div><div class="v up">${fmt(p.target)}</div></div>
+        <div><div class="k">Rischio per azione</div><div class="v">${fmt(p.risk_per_share)} $</div></div>
+        <div><div class="k">Guadagno / rischio</div><div class="v">${fmt(rr, 1)} : 1</div></div></div></div>` : ""}
+      <p class="note">Setup: rottura del range dei primi ${esc(src.opening_range ? src.opening_range.minutes : 15)} minuti.</p>`;
+  }
+  const odds = $("#odds");
+  if (!tm || !tm.mc) odds.innerHTML = `<h2>Probabilità</h2><p class="empty">Nessuna simulazione.</p>`;
+  else {
+    const m = tm.mc, parts = [["Target", m.p_target, "var(--good)"], ["Stop", m.p_stop, "var(--critical)"], ["Nessuno", m.p_neither, "var(--axis)"]];
+    const edge = m.p_target - m.p_stop;
+    const verdict = edge > .1 ? ["i-ok", "Vantaggio chiaro", "↑"] : edge > .02 ? ["i-warn", "Leggero vantaggio", "↗"] : edge > -.02 ? ["i-warn", "Testa o croce", "≈"] : ["i-ko", "Svantaggio", "↓"];
+    odds.innerHTML = `<h2>Probabilità (Time Machine)</h2>
+      <div class="rule"><div class="ic ${verdict[0]}">${verdict[2]}</div><div><div class="t" style="font-size:18px">${verdict[1]}</div>
+      <div class="muted small">Arriva prima al target nel ${fmt(m.p_target * 100, 0)} % dei casi, prima allo stop nel ${fmt(m.p_stop * 100, 0)} %.</div></div></div>
+      <div class="odds" style="margin-top:14px">${parts.map((x) => `<div style="width:${x[1] * 100}%;background:${x[2]}" title="${x[0]}: ${fmt(x[1] * 100, 1)} %">${x[1] > .1 ? fmt(x[1] * 100, 0) + " %" : ""}</div>`).join("")}</div>
+      <div class="legend">${parts.map((x) => `<span><i style="background:${x[2]};height:10px;width:10px"></i>${x[0]} ${fmt(x[1] * 100, 1)} %</span>`).join("")}</div>
+      ${tm.history ? `<p class="note">Nelle ultime ${tm.history.sessions} giornate vere il setup è scattato ${tm.history.triggered} volte: <span class="up">${tm.history.target} target</span>, <span class="down">${tm.history.stop} stop</span>, ${tm.history.close} chiuse a fine giornata.</p>` : ""}`;
+  }
+  drawFan();
+  const w = D.watchlist, el = $("#watch"), scan = {};
+  for (const r of (D.entry_scan && D.entry_scan.rows) || []) scan[r.symbol] = r.result || {};
+  if (!w || !(w.hits || []).length) { el.innerHTML = `<h2>Titoli da tenere d'occhio</h2><p class="empty">Lo scanner non ha trovato nulla.</p>`; return; }
+  const trig = (s) => (scan[s] || {}).status === "triggered" ? 1 : 0;
+  const rows = w.hits.slice().sort((a, b) => trig(b.symbol) - trig(a.symbol) || (b.pct_over || 0) - (a.pct_over || 0));
+  el.innerHTML = `<div class="head"><h2>Titoli da tenere d'occhio</h2><span class="muted small">${w.hits.length} trovati dallo scanner · ${esc(w.as_of)}</span></div>
+    <div class="scroll"><table><tr><th>Titolo</th><th class="n">Prezzo</th><th class="n">Sopra il range</th><th>Stato</th></tr>
+    ${rows.map((r) => { const s = scan[r.symbol] || {}; return `<tr><td class="sym">${esc(r.symbol)}</td><td class="n">${fmt(r.price ?? r.close)}</td>
+      <td class="n">${r.pct_over != null ? pct(r.pct_over, true) : "–"}</td>
+      <td>${s.status === "triggered" ? `<span class="status s-ok">⚡ Entrata</span>` : s.status ? `<span class="muted">${esc(s.status === "waiting" ? "in attesa" : s.status)}</span>` : `<span class="muted">–</span>`}</td></tr>`; }).join("")}
+    </table></div>`;
+}
+
+function renderResults() {
+  const el = $("#stats"), c = (D.sim && D.sim.closed) || [];
+  const wins = c.filter((t) => t.pnl > 0), losses = c.filter((t) => t.pnl <= 0);
+  const avg = (a) => a.length ? a.reduce((s, t) => s + t.pnl, 0) / a.length : null;
+  const s = D.sim && D.sim.summary;
+  el.innerHTML = `<h2>In sintesi</h2><div class="stats">
+    <div class="stat"><div class="k">Operazioni</div><div class="v">${c.length}</div></div>
+    <div class="stat"><div class="k">In guadagno</div><div class="v">${c.length ? fmt(wins.length / c.length * 100, 0) + " %" : "–"}</div></div>
+    <div class="stat"><div class="k">Guadagno medio</div><div class="v up">${usd(avg(wins), true)}</div></div>
+    <div class="stat"><div class="k">Perdita media</div><div class="v down">${usd(avg(losses), true)}</div></div>
+    <div class="stat"><div class="k">Peso del giorno migliore</div><div class="v">${s && s.consistency_pct != null ? fmt(s.consistency_pct, 0) + " %" : "–"}</div><div class="muted small">del profitto${s && s.consistency_max ? " (massimo " + s.consistency_max + " %)" : ""}</div></div>
+  </div>`;
+  drawDaily();
+  const tr = $("#trades");
+  const how = {target: "🎯 target", stop: "🛑 stop", "fine giornata": "🕓 fine giornata", manuale: "✋ chiusa a mano", limite: "⛔ limite"};
+  tr.innerHTML = `<h2>Tutte le operazioni</h2>` + (c.length ? `<div class="scroll"><table><tr><th>Data</th><th>Titolo</th><th class="n">Azioni</th><th class="n">Entrata</th><th class="n">Uscita</th><th>Come è finita</th><th class="n">Risultato</th></tr>
+    ${c.map((t) => `<tr><td>${itDate(t.closed_at)} ${itTime(t.closed_at)}</td><td class="sym">${esc(t.symbol)}</td><td class="n">${t.qty}</td><td class="n">${fmt(t.entry)}</td><td class="n">${fmt(t.exit)}</td>
+      <td>${how[t.reason] || esc(t.reason)}</td><td class="n ${cls(t.pnl)}" style="font-weight:600">${usd(t.pnl, true)}</td></tr>`).join("")}</table></div>` : `<p class="empty">Ancora nessuna operazione.</p>`);
+}
+
+function renderNews() {
+  const n = D.news || {}, el = $("#news"), items = n.items || [];
+  const fresh = items.filter((i) => Date.now() - Date.parse(i.fetched || i.time) < 6 * 3600e3).length;
+  const b = $("#b-news"); b.hidden = !fresh; b.textContent = fresh;
+  const moves = (n.moves || []).filter((m) => m.moving);
+  el.innerHTML = `<div class="head"><h2>Notizie sui tuoi titoli</h2><span class="muted small">aggiornate ${ago(n.checked)}</span></div>
+    ${moves.length ? `<div class="row" style="margin:0 0 8px">${moves.map((m) => `<span class="pill"><b>${esc(m.ticker || m.symbol)}</b> <span class="${cls(m.pct)}">${pct(m.pct, true)}</span></span>`).join("")}</div>` : ""}
+    ${items.length ? `<div class="scroll"><ul class="news">${items.slice(0, 40).map((i) => `<li>
+      <span class="sym">${esc((i.touches || []).join(", ") || i.ticker || "")}</span>${(i.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}<br>
+      ${/^https?:\/\//.test(i.link || "") ? `<a href="${esc(i.link)}" target="_blank" rel="noopener noreferrer">${esc(i.title)}</a>` : esc(i.title)}
+      <div class="meta">${esc(i.source || "")} · ${itDate(i.time)} ${itTime(i.time)}</div></li>`).join("")}</ul></div>` : `<p class="empty">Nessuna notizia.</p>`}`;
+  const f = D.alert_feed || {}, rules = (D.alerts && D.alerts.rules) || [], al = $("#alerts");
+  al.innerHTML = `<h2>Avvisi di prezzo</h2>
+    ${rules.length ? `<p class="muted small" style="margin-top:0">Attivi: ${rules.map((r) => `${esc(r.symbol)} ${esc({stop: "stop", target: "target", time: "ore"}[r.type] || r.type)} ${esc(r.price ?? r.at ?? "")}`).join(" · ")}</p>` : ""}
+    ${(f.rings || []).length ? `<ul class="news">${f.rings.map((r) => `<li>🔔 ${esc(r.message || "")}<div class="meta">${itWhen(r.at)}</div></li>`).join("")}</ul>` : `<p class="empty">Nessun avviso è scattato.</p>`}`;
+}
+
+function renderSystem() {
+  const st = (D.scheduler && D.scheduler.jobs) || {}, hb = D.scheduler && D.scheduler.heartbeat;
+  const alive = hb && Date.now() - Date.parse(hb) < 120000;
+  $("#jobs").innerHTML = `<div class="head"><h2>Lavori automatici sulla VPS</h2><span class="status ${alive ? "s-ok" : "s-ko"}">${alive ? "● attivo" : "✕ fermo"}</span><span class="muted small">ultimo segnale di vita ${ago(hb)}</span></div>
+    <div class="scroll"><table><tr><th>Lavoro</th><th>Prossima volta (ora italiana)</th><th>Ultima volta</th><th>Esito</th><th></th></tr>
+    ${D.jobs.map((j) => { const r = st[j.name] || {};
+      const ok = r.running ? `<span class="muted">in corso…</span>` : r.code == null ? `<span class="muted">–</span>` : (r.code === 0 || (r.code === 1 && ["news", "entry_watchlist"].includes(j.name))) ? `<span class="up">✓ ok</span>` : `<span class="down">✕ errore</span>`;
+      return `<tr><td>${esc(j.label)}${r.output ? `<details><summary>dettagli</summary><pre>${esc(r.output)}</pre></details>` : ""}</td><td>${itWhen(j.next_utc)}</td><td>${r.finished ? ago(r.finished) : "–"}</td><td>${ok}</td><td><button data-run="${j.name}">Esegui ora</button></td></tr>`; }).join("")}
+    </table></div>`;
+  $("#jobs").querySelectorAll("button[data-run]").forEach((b) => b.onclick = async () => {
+    b.disabled = true; try { await post("/api/run", {job: b.dataset.run}); b.textContent = "Avviato"; setTimeout(refresh, 3000); } catch (e) { b.textContent = e.message; }
+  });
+  const r = D.propfirm || {}, cfg = D.config || {};
+  $("#rulesraw").innerHTML = `<h2>Regole della sfida</h2>${r.name ? `<table>
+    <tr><td>Modello</td><td>${esc(r.name)}</td></tr><tr><td>Conto</td><td>${usd(r.account_size, false, 0)}</td></tr>
+    <tr><td>Target</td><td>+${esc(r.profit_target_pct)} %</td></tr><tr><td>Perdita massima</td><td>${esc(r.max_loss_pct)} %</td></tr>
+    <tr><td>Limite giornaliero</td><td>${esc(r.daily_pause_pct)} % (${r.daily_limit_fails ? "fa fallire" : "ferma la giornata"})</td></tr>
+    <tr><td>Operazioni minime</td><td>${esc(r.min_positions || 0)}</td></tr><tr><td>Durata massima</td><td>${r.max_days ? esc(r.max_days) + " giorni" : "nessuna"}</td></tr>
+    <tr><td>Rischio per operazione</td><td>${usd(cfg.max_loss_per_trade_usd)}</td></tr></table>
+    <p class="note">${esc(r.note || "")} Per cambiarle vedi LEGGIMI, sezione "Cambiare le regole della sfida".</p>` : `<p class="empty">Nessuna sfida configurata.</p>`}`;
+}
+
+/* ------------------------------------------------------------ notifications */
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
+const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+const pushSupported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+let swReg = null, subscribed = false;
+
+async function initPush() {
+  if (!("serviceWorker" in navigator)) return;
+  try { swReg = await navigator.serviceWorker.register("/sw.js"); } catch (e) { return; }
+  if (pushSupported) { const s = await swReg.pushManager.getSubscription(); subscribed = !!s && Notification.permission === "granted"; if (s && subscribed) sendSub(s, true); }
+  if (D) renderAll();
+}
+async function sendSub(sub, quiet) {
+  const label = (isIOS ? "iPhone" : /Android/.test(navigator.userAgent) ? "Android" : "PC") + " · " + new Date().toLocaleDateString("it-IT");
+  try { await post("/api/push/subscribe", {subscription: sub.toJSON(), label}); } catch (e) { if (!quiet) throw e; }
+}
+function b64ToBytes(s) { const p = "=".repeat((4 - s.length % 4) % 4), b = atob((s + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(b, (c) => c.charCodeAt(0)); }
+async function enablePush(msgEl) {
+  const say = (t, err) => { if (msgEl) msgEl.innerHTML = err ? `<span class="err">${t}</span>` : t; };
+  if (!pushSupported) { say(isIOS && !standalone ? "Su iPhone prima aggiungi la webapp alla schermata Home (Condividi → Aggiungi a Home), poi aprila da lì." : "Questo browser non supporta le notifiche.", true); return; }
+  try {
+    if (await Notification.requestPermission() !== "granted") { say("Permesso negato: riattivalo dalle impostazioni del sito.", true); return; }
+    const r = await fetch("/api/push/key"), j = await r.json();
+    if (!r.ok) throw new Error(j.error);
+    let sub = await swReg.pushManager.getSubscription();
+    if (!sub) sub = await swReg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: b64ToBytes(j.key)});
+    await sendSub(sub);
+    subscribed = true; say("Notifiche attive su questo dispositivo ✓");
+    await post("/api/push/test", {}).catch(() => {});
+    refresh();
+  } catch (e) { say("Non riuscito: " + esc(e.message), true); }
+}
+function renderNotif() {
+  const btn = $("#notif-btn");
+  btn.hidden = subscribed || !swReg;
+  btn.onclick = () => enablePush($("#notif-msg") || null).then(() => { location.hash = "#sistema"; });
+  const p = D.push || {};
+  $("#notif").innerHTML = `<h2>Notifiche</h2>
+    <div class="rule"><div class="ic ${subscribed ? "i-ok" : "i-info"}">${subscribed ? "✓" : "🔔"}</div><div style="flex:1">
+      <div class="t">${subscribed ? "Attive su questo dispositivo" : "Non attive su questo dispositivo"}</div>
+      <div class="muted small">Dispositivi collegati: ${p.devices || 0}. Ti avviso quando un ordine è pronto, quando scatta un avviso di prezzo e quando una posizione si chiude.</div>
+      <div class="row">${subscribed ? `<button id="notif-test">Manda una prova</button>` : `<button class="primary" id="notif-on">Attiva notifiche</button>`}</div>
+      <div class="note" id="notif-msg">${!p.available ? `<span class="err">Sulla VPS manca il pacchetto python3-cryptography: rilancia l'installazione.</span>` : isIOS && !standalone ? "Su iPhone: Condividi → Aggiungi alla schermata Home, poi apri Trader dall'icona e attiva qui." : "Per averla come app: nel browser, menu → Installa app / Aggiungi a schermata Home."}</div>
+    </div></div>`;
+  const on = $("#notif-on"); if (on) on.onclick = () => enablePush($("#notif-msg"));
+  const t = $("#notif-test"); if (t) t.onclick = async () => { t.disabled = true; try { const r = await post("/api/push/test", {}); $("#notif-msg").textContent = `Inviata a ${r.sent} dispositiv${r.sent === 1 ? "o" : "i"}.`; } catch (e) { $("#notif-msg").innerHTML = `<span class="err">${esc(e.message)}</span>`; } t.disabled = false; };
+}
+
+function renderHeader() {
+  const m = D.market;
+  $("#mkt").innerHTML = `<span class="dot" style="background:${m.open ? "var(--good)" : "var(--axis)"}"></span>${m.open ? "Borsa USA aperta fino alle " + itTime(m.closes_utc) : "Borsa USA chiusa"}`;
+  $("#updated").textContent = "aggiornato " + new Date().toLocaleTimeString("it-IT", {hour: "2-digit", minute: "2-digit", second: "2-digit"});
+}
+
+function renderAll() {
+  const focused = document.activeElement && document.activeElement.matches("input[data-idx]") ? document.activeElement.dataset.idx : null;
+  renderHeader(); renderHero(); renderTodo(); renderRules(); drawEquity(); renderSignals(); renderResults(); renderNews(); renderSystem(); renderNotif();
+  if (focused) { const i = document.querySelector(`input[data-idx="${focused}"]`); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
+}
+
+async function refresh() {
+  try {
+    const r = await fetch("/api/state", {cache: "no-store"}), d = await r.json();
+    if (!r.ok) throw new Error(d.error || r.statusText);
+    D = d; renderAll();
+  } catch (e) { $("#updated").innerHTML = `<span class="err">non raggiungibile: ${esc(e.message)}</span>`; }
+}
+
+function showTab() {
+  const t = (location.hash || "#oggi").slice(1);
+  document.querySelectorAll(".view").forEach((v) => v.classList.toggle("on", v.id === "v-" + t));
+  document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("on", a.dataset.tab === t));
+  if (D) renderAll(); // charts measure their width when visible
+}
+window.addEventListener("hashchange", showTab);
+showTab(); refresh(); initPush();
+setInterval(() => { if (!busy) refresh(); }, 15000);
+window.addEventListener("resize", () => { clearTimeout(window._rz); window._rz = setTimeout(() => D && renderAll(), 250); });
+</script>
+</body>
+</html>

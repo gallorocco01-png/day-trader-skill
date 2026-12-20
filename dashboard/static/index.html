@@ -13,6 +13,8 @@
 <script>
 /* /forex is the same page opened as its own app: own name, icon and start page */
 const FX_APP = location.pathname.replace(/\/$/, "") === "/forex";
+const LOGIN = FX_APP ? "/login?to=forex" : "/login";   // after a login, come back to the same app
+try { if (FX_APP) localStorage.setItem("fxapp", "1"); } catch (e) { /* private mode */ }
 if (FX_APP) {
   document.title = "Forex";
   document.querySelector('link[rel=manifest]').href = "/forex.webmanifest";
@@ -217,7 +219,7 @@ const typed = {};
 
 async function post(url, body) {
   const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json", "X-Trader-Dashboard": "1"}, body: JSON.stringify(body)});
-  if (r.status === 401) { location.replace("/login"); throw new Error("accesso richiesto"); }
+  if (r.status === 401) { location.replace(LOGIN); throw new Error("accesso richiesto"); }
   const j = await r.json().catch(() => ({error: "risposta non valida"}));
   if (!r.ok) throw new Error(j.error || r.statusText);
   return j;
@@ -619,7 +621,7 @@ async function enablePush(msgEl) {
   try {
     if (await Notification.requestPermission() !== "granted") { say("Permesso negato: riattivalo dalle impostazioni del sito.", true); return; }
     const r = await fetch("/api/push/key");
-    if (r.status === 401) { location.replace("/login"); return; }
+    if (r.status === 401) { location.replace(LOGIN); return; }
     const j = await r.json();
     if (!r.ok) throw new Error(j.error);
     let sub = await swReg.pushManager.getSubscription();
@@ -669,7 +671,7 @@ async function drawChart() {
   let doc;
   try {
     const r = await fetch(`/api/chart?src=${cfg.src}&symbol=${encodeURIComponent(cfg.symbol)}`, {cache: "no-store"});
-    if (r.status === 401) { location.replace("/login"); return; }
+    if (r.status === 401) { location.replace(LOGIN); return; }
     doc = await r.json();
     if (!r.ok) throw new Error(doc.error || r.statusText);
   } catch (e) { if (svg) svg.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
@@ -798,7 +800,7 @@ function renderAll() {
 async function refresh() {
   try {
     const r = await fetch("/api/state" + (FX_APP ? "?forex=1" : ""), {cache: "no-store"});
-    if (r.status === 401) { location.replace("/login"); return; }
+    if (r.status === 401) { location.replace(LOGIN); return; }
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || r.statusText);
     D = d; renderAll();

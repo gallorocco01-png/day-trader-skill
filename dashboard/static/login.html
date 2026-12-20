@@ -33,6 +33,9 @@ button { width: 100%; margin-top: 12px; font: inherit; font-weight: 600; padding
   <div class="err" id="e"></div>
 </form>
 <script>
+/* the Forex app asks for ?to=forex; an installed Forex app also remembers it itself (its storage is its own) */
+let forexApp = new URLSearchParams(location.search).get("to") === "forex";
+try { if (!forexApp && localStorage.getItem("fxapp") === "1" && navigator.standalone) forexApp = true; } catch (e) { /* ignore */ }
 document.getElementById("show").addEventListener("change", (e) => { document.getElementById("pw").type = e.target.checked ? "text" : "password"; });
 document.getElementById("f").addEventListener("submit", async (ev) => {
   ev.preventDefault();
@@ -41,7 +44,7 @@ document.getElementById("f").addEventListener("submit", async (ev) => {
   try {
     const r = await fetch("/api/login", {method: "POST", headers: {"Content-Type": "application/json", "X-Trader-Dashboard": "1"},
       body: JSON.stringify({password: document.getElementById("pw").value.trim()})});
-    if (r.ok) { location.replace(new URLSearchParams(location.search).get("to") === "forex" ? "/forex" : "/#oggi"); return; }
+    if (r.ok) { location.replace(forexApp ? "/forex" : "/#oggi"); return; }
     e.textContent = (await r.json().catch(() => ({}))).error || "Accesso non riuscito";
   } catch (err) { e.textContent = "Server non raggiungibile"; }
   b.disabled = false;

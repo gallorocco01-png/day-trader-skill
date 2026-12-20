@@ -121,7 +121,8 @@ def send(title, body, url="/", tag=None, urgent=False, app="azioni"):
     split) or the separate Forex app ("forex"). Drops subscriptions the push service says are gone."""
     if not available():
         return {"sent": 0, "errors": ["manca il pacchetto python3-cryptography"]}
-    payload = json.dumps({"title": title, "body": body, "url": url, "tag": tag}).encode()
+    payload = json.dumps({"title": title, "body": body, "url": url, "tag": tag,
+                          "icon": "/icon-forex-192.png" if app == "forex" else None}).encode()
     keep, sent, errors = [], 0, []
     for s in subscriptions():
         if (s.get("app") == "forex") != (app == "forex"):

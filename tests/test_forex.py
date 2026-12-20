@@ -310,7 +310,7 @@ class SeparateApp(unittest.TestCase):
         self.assertIn("/forex", server.PAGES)
         with open(os.path.join(server.STATIC, "forex.webmanifest")) as fh:
             m = json.load(fh)
-        self.assertEqual((m["start_url"], m["scope"], m["short_name"]), ("/forex", "/forex", "Forex"))
+        self.assertEqual((m["start_url"], m["scope"], m["short_name"]), ("/forex", "/", "Forex"))
         with open(os.path.join(ROOT, "dashboard", "scheduler.py")) as fh:
             self.assertNotIn("/#forex", fh.read())
 

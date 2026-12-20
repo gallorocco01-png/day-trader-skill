@@ -52,7 +52,12 @@ MAX_FAILS, LOCK_SECONDS = 10, 900
 PUBLIC = {"/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
           "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
           "/icon.svg": ("icon.svg", "image/svg+xml"), "/icon-192.png": ("icon-192.png", "image/png"),
-          "/icon-512.png": ("icon-512.png", "image/png")}
+          "/icon-512.png": ("icon-512.png", "image/png"),
+          # the separate Forex app: same server, same login, its own icon, name and start page
+          "/forex.webmanifest": ("forex.webmanifest", "application/manifest+json"),
+          "/icon-forex.svg": ("icon-forex.svg", "image/svg+xml"), "/icon-forex-192.png": ("icon-forex-192.png", "image/png"),
+          "/icon-forex-512.png": ("icon-forex-512.png", "image/png")}
+PAGES = ("/", "/index.html", "/forex", "/forex/")
 
 
 def now_utc():
@@ -224,7 +229,7 @@ class Handler(BaseHTTPRequestHandler):
             return True
         if page:  # a page: go to the login form instead of the browser's password box
             self.send_response(303)
-            self.send_header("Location", "/login")
+            self.send_header("Location", "/login?to=forex" if self.path.split("?")[0].startswith("/forex") else "/login")
             self.send_header("Content-Length", "0")
             self.end_headers()
         else:
@@ -269,9 +274,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/login":
             with open(os.path.join(STATIC, "login.html"), "rb") as fh:
                 return self._send(200, fh.read(), "text/html; charset=utf-8")
-        if not self._guard(page=path in ("/", "/index.html")):
+        if not self._guard(page=path in PAGES):
             return
-        if path in ("/", "/index.html"):
+        if path in PAGES:
             with open(os.path.join(STATIC, "index.html"), "rb") as fh:
                 return self._send(200, fh.read(), "text/html; charset=utf-8")
         if path == "/api/push/key":

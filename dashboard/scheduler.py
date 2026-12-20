@@ -259,16 +259,16 @@ def handle(kind, out, now):
             notify("MT5 · Autorizza %s" % o["ticket"].split(" · ")[0],
                    "SL %s · TP %s · rischio %s $. Valido fino alle %s: apri Forex e premi Autorizza." % (
                        o["sl"], o["tp"], o["risk_usd"], _rome_hm(o["expires"])),
-                   url="/#forex", tag="fx-order-%s" % o["id"], urgent=True)
+                   url="/forex", tag="fx-order-%s" % o["id"], urgent=True)
         for p in res.get("opened", []):
             notify("Forex: %s %s %s" % ("compra" if p["side"] == "long" else "vende", p["pair"], p["lots"]),
                    "Simulazione (%s): entrata %s, stop %s, target %s." % (
-                       p["strategy"], p["entry"], p["stop"], p["target"]), url="/#forex", tag="fx-%s" % p["id"])
+                       p["strategy"], p["entry"], p["stop"], p["target"]), url="/forex", tag="fx-%s" % p["id"])
         for t in res.get("closed", []):
             notify("Forex %s chiusa: %+.2f $" % (t["pair"], t["pnl"]), "%s (%+.1f pip)." % (t["reason"], t["pips"]),
-                   url="/#forex", tag="fx-%s" % t["id"])
+                   url="/forex", tag="fx-%s" % t["id"])
         if res.get("paused"):
-            notify("Forex: stop per oggi", res["paused"], url="/#forex", tag="fx-day")
+            notify("Forex: stop per oggi", res["paused"], url="/forex", tag="fx-day")
         st = (doc.get("summary") or {}).get("status")
         if st in ("superata", "fallita"):
             with _lock:
@@ -276,7 +276,7 @@ def handle(kind, out, now):
                 if cur.get("fx_status_notified") != st:
                     cur["fx_status_notified"] = st
                     common.write_json(STATE, cur)
-                    notify("Forex: sfida %s" % st, (doc.get("summary") or {}).get("status_reason", ""), url="/#forex",
+                    notify("Forex: sfida %s" % st, (doc.get("summary") or {}).get("status_reason", ""), url="/forex",
                            tag="fx-sim")
 
 

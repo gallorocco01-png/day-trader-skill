@@ -10,6 +10,17 @@
 <link rel="apple-touch-icon" href="/icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Trader">
+<script>
+/* /forex is the same page opened as its own app: own name, icon and start page */
+const FX_APP = location.pathname.replace(/\/$/, "") === "/forex";
+if (FX_APP) {
+  document.title = "Forex";
+  document.querySelector('link[rel=manifest]').href = "/forex.webmanifest";
+  document.querySelector('link[rel=icon]').href = "/icon-forex.svg";
+  document.querySelector('link[rel=apple-touch-icon]').href = "/icon-forex-192.png";
+  document.querySelector('meta[name=apple-mobile-web-app-title]').content = "Forex";
+}
+</script>
 <style>
 :root {
   color-scheme: light;
@@ -50,6 +61,7 @@ nav a .badge { display: inline-block; min-width: 18px; padding: 0 5px; margin-le
 main { max-width: 1120px; margin: 0 auto; padding: 20px 20px 80px; }
 .view { display: none; gap: 16px; }
 .view.on { display: grid; }
+.card:empty { display: none; }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px; box-shadow: var(--shadow); min-width: 0; }
 .card h2 { font-size: 13px; font-weight: 600; color: var(--ink2); text-transform: uppercase; letter-spacing: .04em; margin: 0 0 12px; }
 .cols { display: grid; gap: 16px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -702,7 +714,8 @@ function renderForex() {
 
 function renderHeader() {
   const m = D.market;
-  $("#mkt").innerHTML = `<span class="dot" style="background:${m.open ? "var(--good)" : "var(--axis)"}"></span>${m.open ? "Borsa USA aperta fino alle " + itTime(m.closes_utc) : "Borsa USA chiusa"}`;
+  if (FX_APP) { const o = D.forex ? D.forex.open : null; $("#mkt").innerHTML = `<span class="dot" style="background:${o ? "var(--good)" : "var(--axis)"}"></span>${o ? "Forex aperto" : "Forex chiuso"}`; }
+  else $("#mkt").innerHTML = `<span class="dot" style="background:${m.open ? "var(--good)" : "var(--axis)"}"></span>${m.open ? "Borsa USA aperta fino alle " + itTime(m.closes_utc) : "Borsa USA chiusa"}`;
   $("#updated").textContent = "aggiornato " + new Date().toLocaleTimeString("it-IT", {hour: "2-digit", minute: "2-digit", second: "2-digit"});
 }
 
@@ -723,10 +736,14 @@ async function refresh() {
 }
 
 function showTab() {
-  const t = (location.hash || "#oggi").slice(1);
+  const t = FX_APP ? "forex" : (location.hash || "#oggi").slice(1);
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("on", v.id === "v-" + t));
   document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("on", a.dataset.tab === t));
   if (D) renderAll(); // charts measure their width when visible
+}
+if (FX_APP) {   // the Forex app: only the Forex page, no stock tabs
+  document.querySelector(".brand").textContent = "Forex";
+  $("#tabs").style.display = "none";
 }
 window.addEventListener("hashchange", showTab);
 showTab(); refresh(); initPush();

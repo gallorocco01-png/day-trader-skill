@@ -41,7 +41,7 @@ document.getElementById("f").addEventListener("submit", async (ev) => {
   try {
     const r = await fetch("/api/login", {method: "POST", headers: {"Content-Type": "application/json", "X-Trader-Dashboard": "1"},
       body: JSON.stringify({password: document.getElementById("pw").value.trim()})});
-    if (r.ok) { location.replace("/#oggi"); return; }
+    if (r.ok) { location.replace(new URLSearchParams(location.search).get("to") === "forex" ? "/forex" : "/#oggi"); return; }
     e.textContent = (await r.json().catch(() => ({}))).error || "Accesso non riuscito";
   } catch (err) { e.textContent = "Server non raggiungibile"; }
   b.disabled = false;

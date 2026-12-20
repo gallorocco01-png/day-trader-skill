@@ -29,6 +29,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common  # noqa: E402
+import forexsim  # noqa: E402
 import propsim  # noqa: E402
 import push  # noqa: E402
 import scheduler  # noqa: E402
@@ -96,6 +97,7 @@ def build_state():
                       "pending": propsim.pending_orders(d["orders"], d["risk"], sim, today)}
     else:
         out["sim"] = None
+    out["forex"] = forex_state(now)
     out["push"] = {"available": push.available(), "devices": len(push.subscriptions())}
     out["jobs"] = []
     for j in scheduler.JOBS:
@@ -113,6 +115,32 @@ def build_state():
         out["market"]["closes_utc"] = common.iso_z(al.eastern_to_utc(datetime.datetime.strptime(
             out["market"]["date"] + " " + out["market"]["closes"], "%Y-%m-%d %H:%M")))
     return out
+
+
+def forex_state(now):
+    st = common.read_json(forexsim.STATE_PATH)
+    if not st:
+        return None
+    rules = forexsim.load_rules()
+    last = {p: (s or {}).get("price") for p, s in (st.get("signals") or {}).items() if (s or {}).get("price")}
+    soon = now - datetime.timedelta(hours=1)
+    cal = [e for e in (st.get("calendar") or {}).get("events", [])
+           if e["impact"] in ("High", "Medium") and e["utc"] >= common.iso_z(soon)][:40]
+    return {"summary": forexsim.summary(st, rules, last), "rules": rules, "positions": st["positions"],
+            "closed": st["closed"][-80:][::-1], "curve": st["curve"][-500:], "events": st["events"][-30:][::-1],
+            "signals": st.get("signals", {}), "days": st.get("days", {}), "checked": st.get("checked"),
+            "open": forexsim.fx_open(now), "calendar": cal,
+            "today": (st.get("days") or {}).get(forexsim.rome(now).date().isoformat()), "calendar_error": (st.get("calendar") or {}).get("error"),
+            "calendar_fetched": (st.get("calendar") or {}).get("fetched"),
+            "pnl_open": {p["id"]: round(forexsim.pnl_usd(p["pair"], p["side"], p["units"], p["entry"], last[p["pair"]]), 2)
+                         for p in st["positions"] if p["pair"] in last}}
+
+
+def forex_pause(on):
+    # only the rules file changes: the account file belongs to the scheduler's tick
+    with _sim_lock:
+        forexsim.set_enabled(not on)
+        return {"paused": bool(on)}
 
 
 def sim_action(kind, body):
@@ -274,6 +302,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, "result": sim_action("confirm", body)})
             if path == "/api/sim/close":
                 return self._send(200, {"ok": True, "result": sim_action("close", body)})
+            if path == "/api/forex/pause":
+                return self._send(200, {"ok": True, "result": forex_pause(bool(body.get("on")))})
             if path == "/api/push/subscribe":
                 try:
                     n = push.subscribe(body.get("subscription"), body.get("label", ""))

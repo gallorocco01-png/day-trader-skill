@@ -68,6 +68,10 @@ JOBS = [
     {"name": "propsim", "label": "Sfida simulata (stop, target, regole)", "lane": "fast",
      "cmd": [PY, os.path.join(DASH, "propsim.py"), "tick", "--json"], "every": 1, "from": "09:30", "to": "16:05",
      "needs": "trader/state/propsim.json", "handler": "propsim"},
+    # forex trades 24 hours from Sunday to Friday: forexsim.py itself skips the weekend
+    {"name": "forex", "label": "Forex automatico simulato (notizie, entrate, stop)", "lane": "forex",
+     "cmd": [PY, os.path.join(DASH, "forexsim.py"), "tick", "--json"], "every": 5, "from": "00:00", "to": "23:55",
+     "trading_days": False, "handler": "forex"},
 ]
 
 
@@ -243,6 +247,26 @@ def handle(kind, out, now):
                     cur = common.read_json(STATE, {"jobs": {}}) or {"jobs": {}}
                     cur["sim_status_notified"] = st
                     common.write_json(STATE, cur)
+    elif kind == "forex":
+        res = doc.get("result") or {}
+        for p in res.get("opened", []):
+            notify("Forex: %s %s %s" % ("compra" if p["side"] == "long" else "vende", p["pair"], p["lots"]),
+                   "Simulazione (%s): entrata %s, stop %s, target %s." % (
+                       p["strategy"], p["entry"], p["stop"], p["target"]), url="/#forex", tag="fx-%s" % p["id"])
+        for t in res.get("closed", []):
+            notify("Forex %s chiusa: %+.2f $" % (t["pair"], t["pnl"]), "%s (%+.1f pip)." % (t["reason"], t["pips"]),
+                   url="/#forex", tag="fx-%s" % t["id"])
+        if res.get("paused"):
+            notify("Forex: stop per oggi", res["paused"], url="/#forex", tag="fx-day")
+        st = (doc.get("summary") or {}).get("status")
+        if st in ("superata", "fallita"):
+            with _lock:
+                cur = common.read_json(STATE, {"jobs": {}}) or {"jobs": {}}
+                if cur.get("fx_status_notified") != st:
+                    cur["fx_status_notified"] = st
+                    common.write_json(STATE, cur)
+                    notify("Forex: sfida %s" % st, (doc.get("summary") or {}).get("status_reason", ""), url="/#forex",
+                           tag="fx-sim")
 
 
 # ---------------------------------------------------------------- running
@@ -287,7 +311,7 @@ def enabled_jobs():
 
 
 def loop():
-    lanes = {"slow": queue.Queue(), "fast": queue.Queue()}
+    lanes = {"slow": queue.Queue(), "fast": queue.Queue(), "forex": queue.Queue()}
 
     def worker(q):
         while True:

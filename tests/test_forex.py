@@ -1,0 +1,186 @@
+"""The dashboard's automatic forex simulation: clock, strategies, news filter, sizing, limits."""
+
+import datetime
+import json
+import math
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+from _load import ROOT
+
+sys.path.insert(0, os.path.join(ROOT, "dashboard"))
+import forexsim as fx  # noqa: E402
+
+UTC = datetime.datetime
+
+
+def bars(start, n, f, step=5):
+    """n 5-minute bars from `start`; f(i) gives the close, high/low are +-2 pips around open/close."""
+    out, prev = [], f(0)
+    for i in range(n):
+        c = f(i)
+        out.append({"t": start + datetime.timedelta(minutes=step * i), "o": prev,
+                    "h": max(prev, c) + 0.0002, "l": min(prev, c) - 0.0002, "c": c})
+        prev = c
+    return out
+
+
+def yahoo_json(bs):
+    ts = [int(b["t"].replace(tzinfo=datetime.timezone.utc).timestamp()) for b in bs]
+    q = {k: [b[k[0]] for b in bs] for k in ("open", "high", "low", "close")}
+    return json.dumps({"chart": {"result": [{"timestamp": ts, "indicators": {"quote": [q]}}]}})
+
+
+class Clock(unittest.TestCase):
+    def test_rome_time_and_forex_week(self):
+        self.assertEqual(fx.rome(UTC(2026, 12, 21, 7, 0)).hour, 8)        # winter: UTC+1
+        self.assertEqual(fx.rome(UTC(2026, 7, 1, 7, 0)).hour, 9)          # summer: UTC+2
+        self.assertFalse(fx.fx_open(UTC(2026, 12, 19, 12)))               # Saturday
+        self.assertFalse(fx.fx_open(UTC(2026, 12, 20, 21)))               # Sunday 22:00 Rome
+        self.assertTrue(fx.fx_open(UTC(2026, 12, 20, 22, 30)))            # Sunday 23:30 Rome
+        self.assertFalse(fx.fx_open(UTC(2026, 12, 25, 22, 30)))           # Friday 23:30 Rome
+        rules = fx.load_rules("/nonexistent")
+        self.assertTrue(fx.can_enter(UTC(2026, 12, 21, 9), rules))
+        self.assertFalse(fx.can_enter(UTC(2026, 12, 21, 18), rules))      # 19:00 Rome
+        self.assertFalse(fx.can_enter(UTC(2026, 12, 25, 9), rules))       # Christmas
+
+
+class Money(unittest.TestCase):
+    def test_pnl_and_size_for_usd_base_and_quote(self):
+        self.assertAlmostEqual(fx.pnl_usd("EURUSD", "long", 100000, 1.1000, 1.1010), 100.0)
+        self.assertAlmostEqual(fx.pnl_usd("EURUSD", "short", 100000, 1.1000, 1.1010), -100.0)
+        self.assertAlmostEqual(fx.pnl_usd("USDJPY", "long", 100000, 150.00, 150.10), 10000 / 150.10)
+        u = fx.units_for("EURUSD", 50, 0.0020, 1.1)       # 20 pips for 50 $ -> 25,000 units
+        self.assertEqual(u, 25000)
+        u = fx.units_for("USDJPY", 50, 0.20, 150.0)       # 20 pips on USDJPY
+        self.assertEqual(u, 37000)
+        self.assertLessEqual(fx.pnl_usd("USDJPY", "long", u, 150.0, 149.8) * -1, 50.0)
+
+
+class Strategies(unittest.TestCase):
+    def test_trend_pullback_fires_long(self):
+        start = UTC(2026, 12, 21, 0, 0)
+        # steady climb, then a dip to the 20 EMA and a bullish bar back up
+        b = bars(start, 300, lambda i: 1.1000 + 0.00005 * i)
+        b15 = fx.resample(b)
+        last = b15[-1]
+        closes = [x["c"] for x in b15]
+        e20 = fx.ema(closes, 20)[-1]
+        last.update(o=e20 - 0.0001, l=e20 - 0.0003, c=e20 + 0.0004, h=e20 + 0.0005)
+        sig = fx.signal_trend("EURUSD", b15)
+        self.assertEqual(sig["trend"], "rialzo")
+        self.assertEqual((sig["status"], sig["side"]), ("segnale", "long"))
+        self.assertGreater(sig["stop_dist"], 0)
+
+    def test_flat_market_waits(self):
+        b = bars(UTC(2026, 12, 21), 300, lambda i: 1.1 + 0.0003 * math.sin(i / 3))
+        self.assertNotEqual(fx.signal_trend("EURUSD", fx.resample(b))["status"], "segnale")
+
+    def test_london_breakout(self):
+        day = UTC(2026, 12, 21, 0, 0)       # 01:00 Rome
+        asia = bars(day, 84, lambda i: 1.1000 + 0.0010 * math.sin(i / 5))      # range ~ 24 pips
+        brk = bars(day + datetime.timedelta(hours=7), 6, lambda i: 1.1015 + 0.0005 * i)
+        all_ = asia + brk
+        now = day + datetime.timedelta(hours=7, minutes=16)  # 08:16 Rome
+        sig = fx.signal_london("EURUSD", all_, fx.completed(fx.resample(all_), now), now)
+        self.assertEqual((sig["status"], sig["side"]), ("segnale", "long"))
+        late = day + datetime.timedelta(hours=11)
+        self.assertIn("fuori orario", fx.signal_london("EURUSD", all_, fx.resample(all_), late)["status"])
+
+
+class Tick(unittest.TestCase):
+    def setUp(self):
+        self.rules = fx.load_rules("/nonexistent")
+        self.now = UTC(2026, 12, 21, 9, 0)
+        self.state = fx.new_state(self.rules, self.now)
+
+    def _pos(self, **kw):
+        p = {"id": 1, "pair": "EURUSD", "strategy": "trend", "side": "long", "units": 25000, "lots": 0.25,
+             "entry": 1.1000, "stop": 1.0980, "target": 1.1040, "risk_usd": 50, "opened_at": "2026-12-21T08:00:00Z",
+             "checked": "2026-12-21T08:00:00Z"}
+        p.update(kw)
+        self.state["positions"].append(p)
+        return p
+
+    def test_target_hit_books_profit_minus_commission(self):
+        self._pos()
+        b = bars(UTC(2026, 12, 21, 8, 0), 12, lambda i: 1.1000 + 0.0005 * i)
+        out = fx.tick(self.state, self.rules, {"EURUSD": b}, {"events": []}, self.now)
+        self.assertEqual(out["closed"][0]["reason"], "target")
+        self.assertAlmostEqual(out["closed"][0]["pnl"], 100 - 1.25, places=2)
+        self.assertAlmostEqual(self.state["balance"], 10098.75, places=2)
+
+    def test_news_closes_and_blocks(self):
+        self._pos()
+        b = bars(UTC(2026, 12, 21, 8, 0), 12, lambda i: 1.1001)
+        cal = {"events": [{"utc": "2026-12-21T09:03:00Z", "cur": "USD", "title": "CPI m/m", "impact": "High"}]}
+        out = fx.tick(self.state, self.rules, {"EURUSD": b}, cal, self.now)
+        self.assertTrue(out["closed"][0]["reason"].startswith("notizia"))
+        self.assertIsNotNone(fx.news_near(cal, "USDJPY", self.now, 30, 30, ["High"]))
+        self.assertIsNone(fx.news_near(cal, "EURGBP", self.now, 30, 30, ["High"]))
+
+    def test_daily_brake_and_max_loss(self):
+        self._pos(units=300000)        # 3 lots: a 15-pip drop is -450 $
+        b = bars(UTC(2026, 12, 21, 8, 0), 6, lambda i: 1.0999 - 0.0001 * i)
+        b[-1]["c"] = 1.0985
+        out = fx.tick(self.state, self.rules, {"EURUSD": b}, {"events": []}, self.now)
+        self.assertEqual(out["closed"][0]["reason"], "limite")
+        self.assertEqual(self.state["status"], "attiva")
+        self.assertTrue(self.state["days"]["2026-12-21"]["paused"])
+        st = fx.new_state(self.rules, self.now)
+        st["balance"] = 9050.0
+        st["days"]["2026-12-21"] = {"start_balance": 9050.0, "pnl": 0, "trades": 0, "paused": False}
+        st["positions"].append(dict(self.state["closed"][0], id=9, checked="2026-12-21T08:00:00Z"))
+        fx.tick(st, self.rules, {"EURUSD": b}, {"events": []}, self.now)
+        self.assertEqual(st["status"], "fallita")
+
+    def test_end_of_day_flat(self):
+        self._pos()
+        b = bars(UTC(2026, 12, 21, 20, 0), 12, lambda i: 1.1005)
+        out = fx.tick(self.state, self.rules, {"EURUSD": b}, {"events": []}, UTC(2026, 12, 21, 20, 40))
+        self.assertEqual(out["closed"][0]["reason"], "fine giornata")
+
+
+class Offline(unittest.TestCase):
+    def test_cli_tick_offline_opens_by_itself(self):
+        tmp = tempfile.mkdtemp()
+        cwd = os.getcwd()
+        try:
+            data = os.path.join(tmp, "data")
+            os.makedirs(data)
+            day = UTC(2026, 12, 21, 0, 0)
+            asia = bars(day, 84, lambda i: 1.1000 + 0.0010 * math.sin(i / 5))
+            brk = bars(day + datetime.timedelta(hours=7), 6, lambda i: 1.1015 + 0.0005 * i)
+            for p in fx.DEFAULT_RULES["pairs"]:
+                with open(os.path.join(data, p + ".json"), "w") as fh:
+                    fh.write(yahoo_json(asia + brk if p == "EURUSD" else bars(day, 90, lambda i: 1.3)))
+            with open(os.path.join(data, "calendar.json"), "w") as fh:
+                json.dump([{"title": "CPI y/y", "country": "GBP", "date": "2026-12-21T04:00:00-05:00",
+                            "impact": "High", "forecast": "2.1%", "previous": "2.0%"}], fh)
+            os.chdir(tmp)
+            doc = fx.run_tick(day + datetime.timedelta(hours=7, minutes=16), data)
+            opened = doc["result"]["opened"]
+            self.assertEqual([(o["pair"], o["strategy"], o["side"]) for o in opened], [("EURUSD", "london", "long")])
+            self.assertLessEqual(abs(fx.pnl_usd("EURUSD", "long", opened[0]["units"], opened[0]["entry"],
+                                                opened[0]["stop"])), 50.0)
+            self.assertTrue(os.path.exists(fx.STATE_PATH) and os.path.exists(fx.RULES_PATH))
+            with open(fx.STATE_PATH) as fh:
+                self.assertEqual(json.load(fh)["calendar"]["events"][0]["utc"], "2026-12-21T09:00:00Z")
+            # the same bar never opens twice
+            again = fx.run_tick(day + datetime.timedelta(hours=7, minutes=21), data)
+            self.assertEqual(again["result"]["opened"], [])
+            fx.set_enabled(False)
+            self.assertFalse(fx.load_rules()["enabled"])
+            sat = fx.run_tick(UTC(2026, 12, 26, 12), data)   # Saturday: what is still open is closed
+            self.assertEqual([c["reason"] for c in sat["result"]["closed"]], ["fine giornata"])
+            self.assertEqual(fx.run_tick(UTC(2026, 12, 26, 12, 5), data)["market"], "chiuso")
+        finally:
+            os.chdir(cwd)
+            shutil.rmtree(tmp)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -133,6 +133,7 @@ pre { white-space: pre-wrap; font-size: 11.5px; color: var(--ink2); margin: 4px 
     <a href="#oggi" data-tab="oggi">Oggi</a>
     <a href="#segnali" data-tab="segnali">Segnali<span class="badge" id="b-sig" hidden></span></a>
     <a href="#risultati" data-tab="risultati">Risultati</a>
+    <a href="#forex" data-tab="forex">Forex<span class="badge" id="b-fx" hidden></span></a>
     <a href="#notizie" data-tab="notizie">Notizie<span class="badge" id="b-news" hidden></span></a>
     <a href="#sistema" data-tab="sistema">Sistema</a>
   </nav>
@@ -153,6 +154,12 @@ pre { white-space: pre-wrap; font-size: 11.5px; color: var(--ink2); margin: 4px 
     <div class="card" id="stats"></div>
     <div class="card"><div class="head"><h2>Guadagno o perdita per giorno</h2></div><div class="chart" id="daily"></div></div>
     <div class="card" id="trades"></div>
+  </div>
+  <div class="view" id="v-forex">
+    <div class="card" id="fx-hero"></div>
+    <div class="cols2"><div class="card" id="fx-pos"></div><div class="card" id="fx-news"></div></div>
+    <div class="card" id="fx-sig"></div>
+    <div class="card" id="fx-trades"></div>
   </div>
   <div class="view" id="v-notizie">
     <div class="cols2"><div class="card" id="news"></div><div class="card" id="alerts"></div></div>
@@ -620,6 +627,57 @@ function renderNotif() {
   const t = $("#notif-test"); if (t) t.onclick = async () => { t.disabled = true; try { const r = await post("/api/push/test", {}); $("#notif-msg").textContent = `Inviata a ${r.sent} dispositiv${r.sent === 1 ? "o" : "i"}.`; } catch (e) { $("#notif-msg").innerHTML = `<span class="err">${esc(e.message)}</span>`; } t.disabled = false; };
 }
 
+/* ------------------------------------------------------------ forex (automatic, simulated) */
+const STRAT = {trend: "A · trend", london: "B · apertura Londra"};
+const fxPx = (x, pair) => x == null ? "–" : Number(x).toFixed(String(pair || "").endsWith("JPY") ? 3 : 5);
+function renderForex() {
+  const F = D.forex, h = $("#fx-hero");
+  const bdg = $("#b-fx"); bdg.hidden = !(F && F.positions.length); if (F) bdg.textContent = F.positions.length;
+  if (!F) {
+    h.innerHTML = `<h2>Forex automatico</h2><p class="empty">Parte da solo al primo controllo (ogni 5 minuti, da domenica sera a venerdì sera).</p>`;
+    ["#fx-pos", "#fx-news", "#fx-sig", "#fx-trades"].forEach((k) => $(k).innerHTML = ""); return;
+  }
+  const s = F.summary, r = F.rules, day = F.today || {};
+  const vc = s.status === "fallita" ? "s-ko" : s.status === "superata" ? "s-ok" : !s.enabled || day.paused ? "s-ko" : "s-run";
+  const vt = s.status !== "attiva" ? "Sfida " + s.status : !s.enabled ? "In pausa" : day.paused ? "Stop per oggi" : F.open ? "● Al lavoro" : "Mercato chiuso";
+  const dayLoss = Math.max(0, -(day.pnl || 0)), totLoss = Math.max(0, -s.profit);
+  const by = Object.entries(s.by_strategy).map(([k, v]) => `<div class="stat"><div class="k">${esc(STRAT[k] || k)}</div><div class="v ${cls(v.pnl)}">${usd(v.pnl, true)}</div><div class="muted small">${v.trades} operazioni${v.win_rate != null ? " · " + v.win_rate + " % in guadagno" : ""}</div></div>`).join("");
+  h.innerHTML = `<div class="head"><span class="status ${vc}">${vt}</span><span class="muted small">${esc(r.name)}</span><span class="spacer"></span>
+      <button id="fx-toggle">${s.enabled ? "⏸ Metti in pausa" : "▶ Riprendi"}</button></div>
+    <div class="hero-k">Conto forex simulato</div>
+    <div class="hero-v">${usd(s.equity)}</div>
+    <div class="hero-s"><span class="${cls(s.profit)}" style="font-weight:600">${usd(s.profit, true)} (${pct(s.profit_pct, true)})</span> <span class="muted">da ${usd(r.account_size, false, 0)} · obiettivo ${usd(s.target_usd, true, 0)}</span></div>
+    <div class="stats" style="margin-top:14px">
+      <div class="stat"><div class="k">Perdita di oggi</div><div class="v">${usd(dayLoss)}</div><div class="muted small">freno a ${usd(r.account_size * r.own_daily_stop_pct / 100, false, 0)}, limite ${usd(s.daily_loss_usd, false, 0)}</div></div>
+      <div class="stat"><div class="k">Perdita totale</div><div class="v">${usd(totLoss)}</div><div class="muted small">limite ${usd(s.max_loss_usd, false, 0)}</div></div>
+      ${by}
+    </div>
+    <div class="note">Entra ed esce da solo, con soldi finti: nessun broker collegato. Rischio ${r.risk_per_trade_pct} % a operazione, massimo ${r.max_open} posizioni insieme, entrate ${esc(r.trade_from)}-${esc(r.trade_to)}, tutto chiuso alle ${esc(r.flat_at)} (ora italiana). Ultimo controllo ${ago(F.checked)}.</div>`;
+  $("#fx-toggle").onclick = async (ev) => { ev.target.disabled = true; try { await post("/api/forex/pause", {on: s.enabled}); await refresh(); } catch (e) { ev.target.disabled = false; $("#fx-hero .note").innerHTML = `<span class="err">${esc(e.message)}</span>`; } };
+  $("#fx-pos").innerHTML = `<h2>Posizioni aperte</h2>` + (F.positions.length ? `<div class="scroll"><table><tr><th>Coppia</th><th>Lato</th><th class="n">Lotti</th><th class="n">Entrata</th><th class="n">Stop</th><th class="n">Target</th><th class="n">Adesso</th></tr>
+    ${F.positions.map((p) => { const v = F.pnl_open[p.id]; return `<tr><td class="sym">${esc(p.pair)}<div class="muted small">${esc(STRAT[p.strategy] || p.strategy)}</div></td><td>${p.side === "long" ? "compra ↑" : "vende ↓"}</td><td class="n">${p.lots}</td><td class="n">${fxPx(p.entry, p.pair)}</td><td class="n">${fxPx(p.stop, p.pair)}</td><td class="n">${fxPx(p.target, p.pair)}</td><td class="n ${cls(v)}" style="font-weight:600">${usd(v, true)}</td></tr>`; }).join("")}</table></div>`
+    : `<p class="empty">Nessuna posizione aperta.</p>`);
+  const now = Date.now(), blockMs = r.news_block_min * 60e3;
+  $("#fx-news").innerHTML = `<div class="head"><h2>Calendario notizie</h2><span class="muted small">aggiornato ${ago(F.calendar_fetched)}</span></div>
+    ${F.calendar_error ? `<p class="small err">Calendario non scaricato: ${esc(F.calendar_error)}</p>` : ""}
+    ${F.calendar.length ? `<div class="scroll"><ul class="news">${F.calendar.slice(0, 25).map((e) => { const t = Date.parse(e.utc), hot = e.impact === "High" && Math.abs(t - now) <= blockMs;
+      return `<li>${e.impact === "High" ? "🔴" : "🟠"} <b>${esc(e.cur)}</b> ${esc(e.title)}${hot ? ` <span class="tag" style="background:var(--crit-wash);color:var(--crit-text)">blocca le entrate</span>` : ""}
+      <div class="meta">${itWhen(e.utc)}${e.forecast ? " · previsto " + esc(e.forecast) : ""}${e.previous ? " · precedente " + esc(e.previous) : ""}</div></li>`; }).join("")}</ul></div>` : `<p class="empty">Nessuna notizia importante in arrivo.</p>`}
+    <div class="note">🔴 alto impatto: niente nuove entrate ${r.news_block_min} minuti prima e dopo, posizioni chiuse ${r.news_close_min} minuti prima.</div>`;
+  const pairs = r.pairs;
+  $("#fx-sig").innerHTML = `<h2>Cosa sta guardando adesso</h2><div class="scroll"><table><tr><th>Coppia</th><th class="n">Prezzo</th><th>A · trend</th><th>B · apertura Londra</th></tr>
+    ${pairs.map((p) => { const g = F.signals[p] || {}, a = g.trend || {}, b = g.london || {};
+      const st = (x) => x.status === "segnale" ? `<b class="up">segnale ${x.side === "long" ? "acquisto" : "vendita"}</b>` : esc(x.status || "–");
+      return `<tr><td class="sym">${esc(p)}</td><td class="n">${fxPx(g.price, p)}</td>
+        <td>${st(a)}${a.trend ? `<div class="muted small">tendenza ${esc(a.trend)}${a.atr_pips != null ? " · movimento medio " + fmt(a.atr_pips, 1) + " pip" : ""}</div>` : ""}</td>
+        <td>${st(b)}${b.range_pips != null ? `<div class="muted small">range notte ${fmt(b.range_pips, 0)} pip</div>` : ""}</td></tr>`; }).join("")}</table></div>`;
+  const c = F.closed;
+  $("#fx-trades").innerHTML = `<h2>Operazioni chiuse</h2>` + (c.length ? `<div class="scroll"><table><tr><th>Data</th><th>Coppia</th><th>Strategia</th><th>Lato</th><th class="n">Entrata</th><th class="n">Uscita</th><th>Come è finita</th><th class="n">Pip</th><th class="n">Risultato</th></tr>
+    ${c.map((t) => `<tr><td>${itDate(t.closed_at)} ${itTime(t.closed_at)}</td><td class="sym">${esc(t.pair)}</td><td>${esc(STRAT[t.strategy] || t.strategy)}</td><td>${t.side === "long" ? "compra" : "vende"}</td><td class="n">${fxPx(t.entry, t.pair)}</td><td class="n">${fxPx(t.exit, t.pair)}</td>
+      <td>${esc({target: "🎯 target", stop: "🛑 stop", "fine giornata": "🕓 fine giornata", limite: "⛔ limite"}[t.reason] || ("📰 " + t.reason))}</td><td class="n ${cls(t.pips)}">${fmt(t.pips, 1)}</td><td class="n ${cls(t.pnl)}" style="font-weight:600">${usd(t.pnl, true)}</td></tr>`).join("")}</table></div>`
+    : `<p class="empty">Ancora nessuna operazione.</p>`);
+}
+
 function renderHeader() {
   const m = D.market;
   $("#mkt").innerHTML = `<span class="dot" style="background:${m.open ? "var(--good)" : "var(--axis)"}"></span>${m.open ? "Borsa USA aperta fino alle " + itTime(m.closes_utc) : "Borsa USA chiusa"}`;
@@ -628,7 +686,7 @@ function renderHeader() {
 
 function renderAll() {
   const focused = document.activeElement && document.activeElement.matches("input[data-idx]") ? document.activeElement.dataset.idx : null;
-  renderHeader(); renderHero(); renderTodo(); renderRules(); drawEquity(); renderSignals(); renderResults(); renderNews(); renderSystem(); renderNotif();
+  renderHeader(); renderHero(); renderTodo(); renderRules(); drawEquity(); renderSignals(); renderResults(); renderForex(); renderNews(); renderSystem(); renderNotif();
   if (focused) { const i = document.querySelector(`input[data-idx="${focused}"]`); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
 }
 

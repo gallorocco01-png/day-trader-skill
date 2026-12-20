@@ -201,6 +201,12 @@ def _parse(out):
             return None
 
 
+def _rome_hm(iso):
+    import forexsim  # noqa: E402 (loaded only for forex messages)
+    t = datetime.datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ")
+    return forexsim.rome(t).strftime("%H:%M")
+
+
 def handle(kind, out, now):
     doc = _parse(out)
     if doc is None:
@@ -249,6 +255,11 @@ def handle(kind, out, now):
                     common.write_json(STATE, cur)
     elif kind == "forex":
         res = doc.get("result") or {}
+        for o in res.get("pending", []):
+            notify("MT5 · Autorizza %s" % o["ticket"].split(" · ")[0],
+                   "SL %s · TP %s · rischio %s $. Valido fino alle %s: apri Forex e premi Autorizza." % (
+                       o["sl"], o["tp"], o["risk_usd"], _rome_hm(o["expires"])),
+                   url="/#forex", tag="fx-order-%s" % o["id"], urgent=True)
         for p in res.get("opened", []):
             notify("Forex: %s %s %s" % ("compra" if p["side"] == "long" else "vende", p["pair"], p["lots"]),
                    "Simulazione (%s): entrata %s, stop %s, target %s." % (

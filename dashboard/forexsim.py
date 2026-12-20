@@ -16,12 +16,17 @@ bars for the major pairs and the ForexFactory economic calendar, then:
     closed 5 minutes before it;
   * every trade is flat by 21:30 Rome; nothing is held over the weekend.
 
-It opens and closes simulated trades BY ITSELF: it is paper money only and
-has no broker connection of any kind. Fills are approximate (free delayed
+With "confirm" on (the default) each signal becomes an order in MT5 terms
+(BUY/SELL, lots, SL, TP) that waits 10 minutes for you to press Autorizza on
+the dashboard, as you would on a manual MT5 account; with it off the
+simulation enters by itself. Stops, targets and exits are always automatic.
+It is paper money only and has no broker connection of any kind. Fills are approximate (free delayed
 mid prices plus a fixed spread and commission).
 
     python3 dashboard/forexsim.py tick --json       # what the scheduler runs
     python3 dashboard/forexsim.py status
+    python3 dashboard/forexsim.py approve --id 3    # authorize a waiting order
+    python3 dashboard/forexsim.py reject --id 3
     python3 dashboard/forexsim.py pause | resume
     python3 dashboard/forexsim.py reset             # archive and start over
 
@@ -31,6 +36,7 @@ Files (in the working folder):
 """
 
 import argparse
+import contextlib
 import datetime
 import json
 import os
@@ -58,6 +64,11 @@ DEFAULT_RULES = {
     "trade_from": "08:00", "trade_to": "18:00", "flat_at": "21:30",   # Rome time
     "max_open": 2, "max_trades_per_day": 4,
     "news_block_min": 30, "news_close_min": 5, "news_impacts": ["High"],
+    # like a manual MT5 account: each signal becomes an order that waits for your "Autorizza"
+    "confirm": True, "order_valid_min": 10,
+    # one strategy per week (Rome dates, inclusive); outside these weeks "strategies" are all used
+    "schedule": [{"from": "2026-12-21", "to": "2026-12-27", "strategies": ["trend"]},
+                 {"from": "2026-12-28", "to": "2027-01-03", "strategies": ["london"]}],
     "note": ("Simulazione: nessun collegamento a broker. Regole ispirate a FTMO (dicembre 2026): "
              "verificale sul loro sito prima di comprare una sfida vera."),
 }
@@ -66,6 +77,27 @@ NO_TRADE_DAYS = {"12-24", "12-25", "12-26", "12-31", "01-01"}   # thin holiday m
 
 class FxError(Exception):
     pass
+
+
+@contextlib.contextmanager
+def locked():
+    """One writer at a time on the account file: the scheduler's tick and the dashboard's Autorizza."""
+    os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
+    with open(STATE_PATH + ".lock", "a") as fh:
+        try:
+            import fcntl
+            fcntl.flock(fh, fcntl.LOCK_EX)
+        except ImportError:   # Windows: no lock (the VPS is Linux)
+            pass
+        yield
+
+
+def active_strategies(rules, now):
+    day = rome(now).date().isoformat()
+    for w in rules.get("schedule") or []:
+        if w["from"] <= day <= w["to"]:
+            return [x for x in w["strategies"] if x in rules["strategies"]]
+    return list(rules["strategies"])
 
 
 # ---------------------------------------------------------------- clock (Rome)
@@ -128,7 +160,7 @@ def load_rules(path=RULES_PATH):
 def new_state(rules, now):
     return {"started": common.iso_z(now), "balance": float(rules["account_size"]), "status": "attiva",
             "status_reason": "", "positions": [], "closed": [], "curve": [[common.iso_z(now), rules["account_size"]]],
-            "events": [], "days": {}, "signals": {}, "seen_bars": {}, "calendar": {"events": [], "fetched": None},
+            "events": [], "days": {}, "signals": {}, "pending": [], "orders_log": [], "seen_bars": {}, "calendar": {"events": [], "fetched": None},
             "next_id": 1}
 
 
@@ -463,9 +495,105 @@ def enter(state, rules, pair, strat, sig, price, now):
     return pos
 
 
+def entry_block(state, rules, pair, now, cal=None):
+    """Why a new trade on `pair` can't open now (None if it can)."""
+    row = day_row(state, rome(now).date().isoformat(), state["balance"])
+    if not rules.get("enabled", True):
+        return "simulazione in pausa"
+    if state["status"] != "attiva":
+        return "sfida %s" % state["status"]
+    if row["paused"]:
+        return "giornata in pausa"
+    if not can_enter(now, rules):
+        return "fuori dall'orario di entrata"
+    if any(p["pair"] == pair for p in state["positions"]):
+        return "già una posizione su %s" % pair
+    if len(state["positions"]) >= rules["max_open"]:
+        return "già %d posizioni aperte" % rules["max_open"]
+    if row["trades"] >= rules["max_trades_per_day"]:
+        return "già %d operazioni oggi" % rules["max_trades_per_day"]
+    if cal is not None:
+        ev = news_near(cal, pair, now, rules["news_block_min"], rules["news_block_min"], rules["news_impacts"])
+        if ev:
+            return "notizia in arrivo: %s %s" % (ev["cur"], ev["title"])
+    return None
+
+
+def mt5_ticket(pair, side, lots, sl, tp):
+    return "%s %.2f %s · SL %s · TP %s" % ("BUY" if side == "long" else "SELL", lots, pair, sl, tp)
+
+
+def make_order(state, rules, pair, strat, sig, price, now):
+    """A waiting order, in MT5 terms, priced at the current quote (re-priced on Autorizza)."""
+    sp = spread(pair, rules)
+    entry = price + sp if sig["side"] == "long" else price - sp
+    dist = sig["stop_dist"] + sp
+    units = units_for(pair, state["balance"] * rules["risk_per_trade_pct"] / 100, dist, entry)
+    if units < 1000:
+        return None
+    sgn, dec = (1 if sig["side"] == "long" else -1), (3 if pair.endswith("JPY") else 5)
+    o = {"id": state.setdefault("next_order", 1), "pair": pair, "strategy": strat, "side": sig["side"],
+         "stop_dist": sig["stop_dist"], "price": round(price, dec), "lots": round(units / 100000, 2),
+         "sl": round(entry - sgn * dist, dec), "tp": round(entry + sgn * 2 * dist, dec),
+         "risk_usd": _r2(state["balance"] * rules["risk_per_trade_pct"] / 100), "created": common.iso_z(now),
+         "expires": common.iso_z(now + datetime.timedelta(minutes=rules["order_valid_min"]))}
+    o["ticket"] = mt5_ticket(pair, o["side"], o["lots"], o["sl"], o["tp"])
+    state["next_order"] = o["id"] + 1
+    state.setdefault("pending", []).append(o)
+    _event(state, now, "Ordine in attesa di autorizzazione: %s (%s)" % (o["ticket"], strat))
+    return o
+
+
+def _log_order(state, o, now, outcome):
+    state["orders_log"] = (state.get("orders_log", []) + [dict(o, outcome=outcome, at=common.iso_z(now))])[-200:]
+    state["pending"] = [p for p in state.get("pending", []) if p["id"] != o["id"]]
+
+
+def expire_orders(state, now):
+    gone = [o for o in state.get("pending", []) if o["expires"] <= common.iso_z(now)]
+    for o in gone:
+        _log_order(state, o, now, "scaduto")
+        _event(state, now, "Ordine %s scaduto senza autorizzazione" % o["ticket"])
+    return gone
+
+
+def approve(state, rules, order_id, price, now, cal=None):
+    """Autorizza: the waiting order opens at the current price, with the same stop distance."""
+    o = next((x for x in state.get("pending", []) if x["id"] == order_id), None)
+    if not o:
+        raise FxError("questo ordine non c'è più (già eseguito, rifiutato o scaduto)")
+    if o["expires"] <= common.iso_z(now):
+        _log_order(state, o, now, "scaduto")
+        raise FxError("l'ordine è scaduto: aspettiamo il prossimo segnale")
+    why = entry_block(state, rules, o["pair"], now, cal)
+    if why:
+        _log_order(state, o, now, "non eseguito: " + why)
+        raise FxError("non posso aprirlo: " + why)
+    if not price:
+        raise FxError("non ho il prezzo di %s adesso: riprova tra un minuto" % o["pair"])
+    pos = enter(state, rules, o["pair"], o["strategy"], {"side": o["side"], "stop_dist": o["stop_dist"]}, price, now)
+    if not pos:
+        _log_order(state, o, now, "non eseguito: stop troppo largo per il rischio")
+        raise FxError("lo stop è troppo largo per il rischio consentito")
+    pos["ticket"] = mt5_ticket(pos["pair"], pos["side"], pos["lots"], pos["stop"], pos["target"])
+    _log_order(state, o, now, "autorizzato")
+    return pos
+
+
+def reject(state, order_id, now):
+    o = next((x for x in state.get("pending", []) if x["id"] == order_id), None)
+    if not o:
+        raise FxError("questo ordine non c'è più")
+    _log_order(state, o, now, "rifiutato")
+    _event(state, now, "Ordine %s rifiutato" % o["ticket"])
+    return o
+
+
 def tick(state, rules, bars_by_pair, cal, now, errors=()):
     """One pass: manage what is open, check the limits, look for new entries."""
-    out = {"opened": [], "closed": [], "blocked": [], "errors": list(errors)}
+    out = {"opened": [], "closed": [], "blocked": [], "pending": [], "errors": list(errors)}
+    out["expired"] = expire_orders(state, now)
+    active = active_strategies(rules, now)
     last = {p: b[-1]["c"] for p, b in bars_by_pair.items() if b}
     out["closed"] = manage(state, rules, bars_by_pair, cal, now)
     day = rome(now).date().isoformat()
@@ -498,6 +626,8 @@ def tick(state, rules, bars_by_pair, cal, now, errors=()):
             ev = news_near(cal, pair, now, rules["news_block_min"], rules["news_block_min"], rules["news_impacts"])
             if ev and sig.get("status") == "segnale":
                 sig = dict(sig, status="bloccato dalla notizia: %s %s" % (ev["cur"], ev["title"]))
+            if strat not in active:
+                sig = dict(sig, status="non usata questa settimana", off=True)
             sigs[strat] = sig
             if sig.get("status") != "segnale":
                 continue
@@ -505,23 +635,16 @@ def tick(state, rules, bars_by_pair, cal, now, errors=()):
             if state["seen_bars"].get(key) == sig.get("bar"):
                 continue
             state["seen_bars"][key] = sig.get("bar")
-            why = None
-            if not rules.get("enabled", True):
-                why = "simulazione in pausa"
-            elif state["status"] != "attiva":
-                why = "sfida %s" % state["status"]
-            elif row["paused"]:
-                why = "giornata in pausa"
-            elif not can_enter(now, rules):
-                why = "fuori dall'orario di entrata"
-            elif any(p["pair"] == pair for p in state["positions"]):
-                why = "già una posizione su %s" % pair
-            elif len(state["positions"]) >= rules["max_open"]:
-                why = "già %d posizioni aperte" % rules["max_open"]
-            elif row["trades"] >= rules["max_trades_per_day"]:
-                why = "già %d operazioni oggi" % rules["max_trades_per_day"]
+            why = entry_block(state, rules, pair, now)
+            if not why and any(o["pair"] == pair for o in state.get("pending", [])):
+                why = "c'è già un ordine in attesa su %s" % pair
             if why:
                 out["blocked"].append({"pair": pair, "strategy": strat, "side": sig["side"], "why": why})
+                continue
+            if rules.get("confirm", True):
+                o = make_order(state, rules, pair, strat, sig, last[pair], now)
+                if o:
+                    out["pending"].append(o)
                 continue
             pos = enter(state, rules, pair, strat, sig, last[pair], now)
             if pos:
@@ -546,27 +669,55 @@ def run_tick(now, offline=None):
     rules = load_rules()
     if not os.path.exists(RULES_PATH):
         common.write_json(RULES_PATH, rules)
-    state = load_state(rules, now)
-    if not fx_open(now) and not state["positions"]:
-        state["checked"] = common.iso_z(now)
-        common.write_json(STATE_PATH, state)
+    peek = load_state(rules, now)
+    if not fx_open(now) and not peek["positions"]:
+        with locked():
+            state = load_state(rules, now)
+            state["checked"] = common.iso_z(now)
+            for o in list(state.get("pending", [])):
+                _log_order(state, o, now, "scaduto")
+            common.write_json(STATE_PATH, state)
         return {"market": "chiuso", "summary": summary(state, rules)}
-    cal = refresh_calendar(state, now, offline)
+    cal = refresh_calendar(peek, now, offline)          # network first, outside the lock
     bars, errors = {}, []
-    for pair in sorted(set(rules["pairs"]) | {p["pair"] for p in state["positions"]}):
+    for pair in sorted(set(rules["pairs"]) | {p["pair"] for p in peek["positions"]}):
         try:
             bars[pair] = fetch_bars(pair, offline)
         except Exception as e:
             errors.append("%s: %s" % (pair, e))
-    res = tick(state, rules, bars, cal, now, errors)
-    common.write_json(STATE_PATH, state)
+    with locked():
+        state = load_state(rules, now)
+        state["calendar"] = cal
+        res = tick(state, rules, bars, cal, now, errors)
+        common.write_json(STATE_PATH, state)
     last = {p: b[-1]["c"] for p, b in bars.items() if b}
     return {"market": "aperto", "result": res, "summary": summary(state, rules, last)}
 
 
+def authorize(order_id, yes, now, offline=None):
+    """Autorizza / Rifiuta from the dashboard or the command line (fetches a fresh price first)."""
+    rules = load_rules()
+    peek = load_state(rules, now)
+    o = next((x for x in peek.get("pending", []) if x["id"] == order_id), None)
+    price = None
+    if yes and o:
+        try:
+            price = fetch_bars(o["pair"], offline)[-1]["c"]
+        except Exception as e:
+            raise FxError("prezzo di %s non disponibile: %s" % (o["pair"], e))
+    with locked():
+        state = load_state(rules, now)
+        try:
+            res = approve(state, rules, order_id, price, now, state.get("calendar")) if yes else reject(state, order_id, now)
+        finally:
+            common.write_json(STATE_PATH, state)
+    return {"result": res, "summary": summary(state, rules)}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Automatic forex paper trading with a news filter.")
-    ap.add_argument("cmd", choices=["tick", "status", "pause", "resume", "reset"])
+    ap.add_argument("cmd", choices=["tick", "status", "pause", "resume", "reset", "approve", "reject"])
+    ap.add_argument("--id", type=int)
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--now", help="ISO time (UTC if no offset) for tests")
     ap.add_argument("--offline", help="folder with PAIR.json Yahoo bars and calendar.json")
@@ -578,6 +729,12 @@ def main(argv=None):
     rules = load_rules()
     if a.cmd == "tick":
         doc = run_tick(now, a.offline)
+    elif a.cmd in ("approve", "reject"):
+        try:
+            doc = authorize(a.id, a.cmd == "approve", now, a.offline)
+        except FxError as e:
+            print("forexsim: %s" % e, file=sys.stderr)
+            return 1
     else:
         state = load_state(rules, now)
         if a.cmd in ("pause", "resume"):

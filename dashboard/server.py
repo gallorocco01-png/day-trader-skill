@@ -127,6 +127,8 @@ def forex_state(now):
     cal = [e for e in (st.get("calendar") or {}).get("events", [])
            if e["impact"] in ("High", "Medium") and e["utc"] >= common.iso_z(soon)][:40]
     return {"summary": forexsim.summary(st, rules, last), "rules": rules, "positions": st["positions"],
+            "pending": [o for o in st.get("pending", []) if o["expires"] > common.iso_z(now)],
+            "orders_log": st.get("orders_log", [])[-20:][::-1], "active": forexsim.active_strategies(rules, now),
             "closed": st["closed"][-80:][::-1], "curve": st["curve"][-500:], "events": st["events"][-30:][::-1],
             "signals": st.get("signals", {}), "days": st.get("days", {}), "checked": st.get("checked"),
             "open": forexsim.fx_open(now), "calendar": cal,
@@ -302,6 +304,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, "result": sim_action("confirm", body)})
             if path == "/api/sim/close":
                 return self._send(200, {"ok": True, "result": sim_action("close", body)})
+            if path in ("/api/forex/approve", "/api/forex/reject"):
+                try:
+                    res = forexsim.authorize(int(body.get("id", 0)), path.endswith("approve"), now_utc(),
+                                             os.environ.get("DASH_OFFLINE_FX"))
+                except forexsim.FxError as e:
+                    return self._send(400, {"error": str(e)})
+                return self._send(200, {"ok": True, "result": res["result"]})
             if path == "/api/forex/pause":
                 return self._send(200, {"ok": True, "result": forex_pause(bool(body.get("on")))})
             if path == "/api/push/subscribe":

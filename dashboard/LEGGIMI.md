@@ -103,9 +103,15 @@ l'output di ogni lavoro, con il pulsante "Esegui ora".
 
 Nella scheda **Forex** gira una seconda prova, separata da quella sulle
 azioni: un conto finto da 10.000 $ con regole tipo FTMO (obiettivo +10 %,
-perdita massima giornaliera 5 %, perdita massima 10 %). **Entra ed esce da
-solo**, senza `CONFERMO`, perché sono soldi finti e non c'è nessun broker
-collegato. Ogni 5 minuti, da domenica alle 23:00 a venerdì alle 23:00 (ora
+perdita massima giornaliera 5 %, perdita massima 10 %). Funziona **come un
+conto MT5 manuale**: ogni segnale diventa un ordine (BUY/SELL, lotti, SL, TP)
+e ti arriva una notifica; nella scheda Forex premi **Autorizza** (o
+Rifiuta) entro 10 minuti. Dopo, stop, target e uscite sono automatici. Sono
+soldi finti e non c'è nessun broker collegato. Con `"confirm": false` in
+`forex.json` entra da solo.
+
+Una strategia per settimana (`"schedule"` in `forex.json`): dal 21 al 27
+dicembre solo la **A**, dal 28 dicembre al 3 gennaio solo la **B**. Ogni 5 minuti, da domenica alle 23:00 a venerdì alle 23:00 (ora
 italiana), `dashboard/forexsim.py`:
 
 - legge le candele a 5 minuti di EURUSD, GBPUSD, USDJPY, AUDUSD, USDCAD
@@ -124,6 +130,8 @@ italiana), `dashboard/forexsim.py`:
   coppia si chiudono 5 minuti prima;
 - rischio 0,5 % a operazione, massimo 2 posizioni e 4 operazioni al giorno,
   stop per la giornata a −2,5 %, tutto chiuso alle 21:30.
+
+Da riga di comando: `forexsim.py approve --id 3` / `reject --id 3`.
 
 Le regole sono in `/var/lib/trader/trader/forex.json` (si crea da solo al
 primo giro). Pausa e ripresa con il pulsante nella scheda Forex. Per

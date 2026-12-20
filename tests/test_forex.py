@@ -144,6 +144,69 @@ class Tick(unittest.TestCase):
         self.assertEqual(out["closed"][0]["reason"], "fine giornata")
 
 
+class Authorize(unittest.TestCase):
+    """Like a manual MT5 account: a signal waits for Autorizza; one strategy per week."""
+
+    def setUp(self):
+        self.tmp, self.cwd = tempfile.mkdtemp(), os.getcwd()
+        os.chdir(self.tmp)
+        self.data = os.path.join(self.tmp, "data")
+        os.makedirs(self.data)
+        day = UTC(2026, 12, 28, 0, 0)    # week 2: strategy B (london)
+        asia = bars(day, 84, lambda i: 1.1000 + 0.0010 * math.sin(i / 5))
+        brk = bars(day + datetime.timedelta(hours=7), 6, lambda i: 1.1015 + 0.0005 * i)
+        for p in fx.DEFAULT_RULES["pairs"]:
+            with open(os.path.join(self.data, p + ".json"), "w") as fh:
+                fh.write(yahoo_json(asia + brk if p == "EURUSD" else bars(day, 90, lambda i: 1.3)))
+        self.t0 = day + datetime.timedelta(hours=7, minutes=16)
+
+    def tearDown(self):
+        os.chdir(self.cwd)
+        shutil.rmtree(self.tmp)
+
+    def test_week_plan(self):
+        r = fx.load_rules("/nonexistent")
+        self.assertEqual(fx.active_strategies(r, UTC(2026, 12, 23, 9)), ["trend"])
+        self.assertEqual(fx.active_strategies(r, UTC(2026, 12, 28, 9)), ["london"])
+        self.assertEqual(fx.active_strategies(r, UTC(2027, 1, 5, 9)), ["trend", "london"])
+
+    def test_signal_waits_then_approve_opens(self):
+        doc = fx.run_tick(self.t0, self.data)
+        self.assertEqual(doc["result"]["opened"], [])
+        o = doc["result"]["pending"][0]
+        self.assertTrue(o["ticket"].startswith("BUY 0.") and "EURUSD" in o["ticket"])
+        self.assertEqual(o["strategy"], "london")
+        res = fx.authorize(o["id"], True, self.t0 + datetime.timedelta(minutes=2), self.data)
+        self.assertEqual((res["result"]["pair"], res["result"]["side"]), ("EURUSD", "long"))
+        with self.assertRaises(fx.FxError):        # one yes, one trade
+            fx.authorize(o["id"], True, self.t0 + datetime.timedelta(minutes=3), self.data)
+        st = fx.load_state(fx.load_rules(), self.t0)
+        self.assertEqual([x["outcome"] for x in st["orders_log"]], ["autorizzato"])
+
+    def test_reject_and_expiry(self):
+        o = fx.run_tick(self.t0, self.data)["result"]["pending"][0]
+        fx.authorize(o["id"], False, self.t0, self.data)
+        st = fx.load_state(fx.load_rules(), self.t0)
+        self.assertEqual((st["pending"], st["orders_log"][-1]["outcome"]), ([], "rifiutato"))
+        # a fresh order left alone expires after 10 minutes and can't be authorized late
+        st["seen_bars"] = {}
+        with open(fx.STATE_PATH, "w") as fh:
+            json.dump(st, fh)
+        o = fx.run_tick(self.t0, self.data)["result"]["pending"][0]
+        late = self.t0 + datetime.timedelta(minutes=11)
+        with self.assertRaises(fx.FxError):
+            fx.authorize(o["id"], True, late, self.data)
+
+    def test_trend_week_ignores_strategy_b(self):
+        os.makedirs("trader", exist_ok=True)
+        with open(fx.RULES_PATH, "w") as fh:
+            json.dump({"schedule": [{"from": "2026-12-28", "to": "2027-01-03", "strategies": ["trend"]}]}, fh)
+        doc = fx.run_tick(self.t0, self.data)
+        self.assertEqual(doc["result"]["pending"], [])
+        st = fx.load_state(fx.load_rules(), self.t0)
+        self.assertEqual(st["signals"]["EURUSD"]["london"]["status"], "non usata questa settimana")
+
+
 class Offline(unittest.TestCase):
     def test_cli_tick_offline_opens_by_itself(self):
         tmp = tempfile.mkdtemp()
@@ -161,6 +224,9 @@ class Offline(unittest.TestCase):
                 json.dump([{"title": "CPI y/y", "country": "GBP", "date": "2026-12-21T04:00:00-05:00",
                             "impact": "High", "forecast": "2.1%", "previous": "2.0%"}], fh)
             os.chdir(tmp)
+            os.makedirs("trader")
+            with open(fx.RULES_PATH, "w") as fh:   # automatic entries, both strategies
+                json.dump({"confirm": False, "schedule": []}, fh)
             doc = fx.run_tick(day + datetime.timedelta(hours=7, minutes=16), data)
             opened = doc["result"]["opened"]
             self.assertEqual([(o["pair"], o["strategy"], o["side"]) for o in opened], [("EURUSD", "london", "long")])

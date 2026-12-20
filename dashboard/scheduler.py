@@ -132,10 +132,10 @@ def next_run(job, now_utc, days=10):
 
 # ---------------------------------------------------------------- feeds
 
-def notify(title, body, url="/", tag=None, urgent=False):
-    """A push notification to every device where the web app is installed."""
+def notify(title, body, url="/", tag=None, urgent=False, app="azioni"):
+    """A push notification to every device where that app (stocks or Forex) is installed."""
     try:
-        res = push.send(title, body, url=url, tag=tag, urgent=urgent)
+        res = push.send(title, body, url=url, tag=tag, urgent=urgent, app=app)
         if res["errors"]:
             print("push: %s" % "; ".join(res["errors"]), file=sys.stderr)
     except Exception as e:  # a notification must never stop the scheduler
@@ -259,16 +259,16 @@ def handle(kind, out, now):
             notify("MT5 · Autorizza %s" % o["ticket"].split(" · ")[0],
                    "SL %s · TP %s · rischio %s $. Valido fino alle %s: apri Forex e premi Autorizza." % (
                        o["sl"], o["tp"], o["risk_usd"], _rome_hm(o["expires"])),
-                   url="/forex", tag="fx-order-%s" % o["id"], urgent=True)
+                   url="/forex", tag="fx-order-%s" % o["id"], urgent=True, app="forex")
         for p in res.get("opened", []):
             notify("Forex: %s %s %s" % ("compra" if p["side"] == "long" else "vende", p["pair"], p["lots"]),
                    "Simulazione (%s): entrata %s, stop %s, target %s." % (
-                       p["strategy"], p["entry"], p["stop"], p["target"]), url="/forex", tag="fx-%s" % p["id"])
+                       p["strategy"], p["entry"], p["stop"], p["target"]), url="/forex", tag="fx-%s" % p["id"], app="forex")
         for t in res.get("closed", []):
             notify("Forex %s chiusa: %+.2f $" % (t["pair"], t["pnl"]), "%s (%+.1f pip)." % (t["reason"], t["pips"]),
-                   url="/forex", tag="fx-%s" % t["id"])
+                   url="/forex", tag="fx-%s" % t["id"], app="forex")
         if res.get("paused"):
-            notify("Forex: stop per oggi", res["paused"], url="/forex", tag="fx-day")
+            notify("Forex: stop per oggi", res["paused"], url="/forex", tag="fx-day", app="forex")
         st = (doc.get("summary") or {}).get("status")
         if st in ("superata", "fallita"):
             with _lock:
@@ -277,7 +277,7 @@ def handle(kind, out, now):
                     cur["fx_status_notified"] = st
                     common.write_json(STATE, cur)
                     notify("Forex: sfida %s" % st, (doc.get("summary") or {}).get("status_reason", ""), url="/forex",
-                           tag="fx-sim")
+                           tag="fx-sim", app="forex")
 
 
 # ---------------------------------------------------------------- running

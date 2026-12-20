@@ -105,24 +105,28 @@ def subscriptions():
     return (common.read_json(SUBS_PATH, {}) or {}).get("subs", [])
 
 
-def subscribe(sub, label=""):
+def subscribe(sub, label="", app="azioni"):
     if not isinstance(sub, dict) or not str(sub.get("endpoint", "")).startswith("https://") \
             or not (sub.get("keys") or {}).get("p256dh") or not (sub.get("keys") or {}).get("auth"):
         raise ValueError("iscrizione non valida")
     subs = [s for s in subscriptions() if s["endpoint"] != sub["endpoint"]]
     subs.append({"endpoint": sub["endpoint"], "keys": {"p256dh": sub["keys"]["p256dh"], "auth": sub["keys"]["auth"]},
-                 "label": str(label)[:80], "added": common.iso_z(common.utcnow())})
+                 "label": str(label)[:80], "app": "forex" if app == "forex" else "azioni", "added": common.iso_z(common.utcnow())})
     common.write_json(SUBS_PATH, {"subs": subs})
     return len(subs)
 
 
-def send(title, body, url="/", tag=None, urgent=False):
-    """Push to every subscribed device. Drops subscriptions the push service says are gone."""
+def send(title, body, url="/", tag=None, urgent=False, app="azioni"):
+    """Push to the devices of one app: the stock dashboard ("azioni", also for subscriptions saved before the
+    split) or the separate Forex app ("forex"). Drops subscriptions the push service says are gone."""
     if not available():
         return {"sent": 0, "errors": ["manca il pacchetto python3-cryptography"]}
     payload = json.dumps({"title": title, "body": body, "url": url, "tag": tag}).encode()
     keep, sent, errors = [], 0, []
     for s in subscriptions():
+        if (s.get("app") == "forex") != (app == "forex"):
+            keep.append(s)
+            continue
         try:
             data = encrypt(s["keys"], payload)
             req = urllib.request.Request(s["endpoint"], data=data, method="POST", headers={

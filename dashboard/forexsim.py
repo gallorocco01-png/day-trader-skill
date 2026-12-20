@@ -734,7 +734,7 @@ def make_test_order(now, offline=None, pair="EURUSD", notify=True):
             import push
             push.send("PROVA · Autorizza %s" % o["ticket"].split(" · ")[0],
                       "Ordine di prova: non conta nei risultati. Apri Forex e premi Autorizza (valido 10 minuti).",
-                      url="/forex", tag="fx-order-%s" % o["id"], urgent=True)
+                      url="/forex", tag="fx-order-%s" % o["id"], urgent=True, app="forex")
         except Exception as e:   # a notification must never stop the order
             print("push: %s" % e, file=sys.stderr)
     return o

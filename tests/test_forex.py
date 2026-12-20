@@ -248,6 +248,37 @@ class PracticeTrade(unittest.TestCase):
 
 
 class SeparateApp(unittest.TestCase):
+    def test_push_goes_only_to_the_matching_app(self):
+        import push
+        from unittest import mock
+        calls = []
+        keys = {"p256dh": "k", "auth": "a"}
+        subs = [{"endpoint": "https://push.example/old", "keys": keys},          # saved before the split
+                {"endpoint": "https://push.example/stock", "keys": keys, "app": "azioni"},
+                {"endpoint": "https://push.example/fx", "keys": keys, "app": "forex"}]
+
+        class R:
+            def read(self):
+                return b""
+        tmp, cwd = tempfile.mkdtemp(), os.getcwd()
+        os.chdir(tmp)
+        try:
+            push.common.write_json(push.SUBS_PATH, {"subs": subs})
+            with mock.patch.object(push, "available", lambda: True), \
+                    mock.patch.object(push, "encrypt", lambda k, p: b"x"), \
+                    mock.patch.object(push, "_vapid_header", lambda ep: "v"), \
+                    mock.patch.object(push.urllib.request, "urlopen",
+                                      lambda req, timeout=15: calls.append(req.full_url) or R()):
+                push.send("t", "b", app="forex")
+                self.assertEqual(calls, ["https://push.example/fx"])
+                calls.clear()
+                push.send("t", "b")          # stocks: also the subscription saved before the split
+                self.assertEqual(sorted(calls), ["https://push.example/old", "https://push.example/stock"])
+            self.assertEqual(len(push.subscriptions()), 3)
+        finally:
+            os.chdir(cwd)
+            shutil.rmtree(tmp)
+
     def test_forex_app_files_are_served_and_notifications_open_it(self):
         import server
         for path in ("/forex.webmanifest", "/icon-forex.svg", "/icon-forex-192.png", "/icon-forex-512.png"):

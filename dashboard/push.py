@@ -22,7 +22,8 @@ import common  # noqa: E402
 
 KEY_PATH = "trader/state/vapid.pem"
 SUBS_PATH = "trader/state/push.json"
-CONTACT = "mailto:trader-dashboard@localhost"
+# Apple rejects a mailto on a non-public domain like localhost: use a real https URL or address
+CONTACT = os.environ.get("DASH_PUSH_CONTACT") or "https://github.com/gallorocco01-png/day-trader-skill"
 
 
 def _b64(b):

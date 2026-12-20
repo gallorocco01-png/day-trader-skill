@@ -214,3 +214,9 @@ tests/              unittest suite + offline fixtures
 ```
 
 MIT. Made by [Jake Schincariol](https://opusjake.ai).
+
+## Dashboard (fork)
+
+`dashboard/` adds a web dashboard, a New York-clock scheduler for the tools and
+a simulated prop-firm challenge, meant to run 24/7 on a Linux VPS. It never
+connects to a broker. Italian instructions: [dashboard/LEGGIMI.md](dashboard/LEGGIMI.md).

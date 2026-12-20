@@ -1,0 +1,195 @@
+"""The dashboard's simulated prop-firm challenge, the scheduler's clock and the web server."""
+
+import base64
+import json
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+
+from _load import FIX, ROOT
+
+sys.path.insert(0, os.path.join(ROOT, "dashboard"))
+import common  # noqa: E402
+import propsim  # noqa: E402
+import scheduler  # noqa: E402
+
+QUOTES = os.path.join(FIX, "trader-alerts")
+
+
+def orders_and_risk():
+    with open(os.path.join(FIX, "trader-risk", "orders-tsla.json")) as fh:
+        orders = json.load(fh)
+    fp = common.load("trader-risk", "check.py").fingerprint(orders["orders"][0])
+    risk = {"date": "2026-10-19", "results": [{"index": 1, "fingerprint": fp, "verdict": "PASS"}]}
+    return orders, risk
+
+
+def fresh(preset="ttp_day_disciplined"):
+    rules = propsim.rules_for(preset)
+    return rules, propsim.new_state(rules, common.parse_now("2026-10-19 09:00"))
+
+
+class Challenge(unittest.TestCase):
+    def test_confirm_needs_the_word_and_a_risk_pass(self):
+        rules, st = fresh()
+        orders, risk = orders_and_risk()
+        now = common.parse_now("2026-10-19 10:16")
+        with self.assertRaises(propsim.SimError):
+            propsim.confirm(st, rules, orders, risk, 1, "si", {"price": 364.2}, now)
+        blocked = dict(risk, results=[dict(risk["results"][0], verdict="BLOCK", reasons=["over the limit"])])
+        with self.assertRaises(propsim.SimError):
+            propsim.confirm(st, rules, orders, blocked, 1, "CONFERMO", {"price": 364.2}, now)
+        pos = propsim.confirm(st, rules, orders, risk, 1, "CONFERMO", {"price": 364.2}, now)
+        self.assertEqual((pos["symbol"], pos["qty"], pos["stop"], pos["target"]), ("TSLA", 8, 358.32, 370.04))
+        with self.assertRaises(propsim.SimError):  # one yes covers one order, once
+            propsim.confirm(st, rules, orders, risk, 1, "CONFERMO", {"price": 364.2}, now)
+
+    def test_market_closed_refuses(self):
+        rules, st = fresh()
+        orders, risk = orders_and_risk()
+        with self.assertRaises(propsim.SimError):
+            propsim.confirm(st, rules, orders, risk, 1, "CONFERMO", {"price": 364.2},
+                            common.parse_now("2026-10-19 08:00"))
+
+    def test_target_stop_and_flat_by(self):
+        rules, st = fresh()
+        orders, risk = orders_and_risk()
+        propsim.confirm(st, rules, orders, risk, 1, "CONFERMO", {"price": 364.2}, common.parse_now("2026-10-19 10:16"))
+        propsim.tick(st, rules, {"TSLA": 365.0}, common.parse_now("2026-10-19 10:30"))
+        self.assertEqual(len(st["positions"]), 1)
+        closed = propsim.tick(st, rules, {"TSLA": 371.0}, common.parse_now("2026-10-19 10:45"))
+        self.assertEqual(closed[0]["reason"], "target")
+        self.assertEqual(closed[0]["exit"], 370.04)
+        self.assertGreater(st["balance"], 5000)
+
+    def test_flat_by_closes_before_the_bell(self):
+        rules, st = fresh()
+        orders, risk = orders_and_risk()
+        propsim.confirm(st, rules, orders, risk, 1, "CONFERMO", {"price": 364.2}, common.parse_now("2026-10-19 10:16"))
+        closed = propsim.tick(st, rules, {"TSLA": 366.0}, common.parse_now("2026-10-19 15:55"))
+        self.assertEqual(closed[0]["reason"], "fine giornata")
+        self.assertEqual(st["positions"], [])
+
+    def test_daily_limit_pauses_ttp_and_fails_classic(self):
+        for preset, status in (("ttp_day_disciplined", "attiva"), ("classica", "fallita")):
+            rules, st = fresh(preset)
+            orders, risk = orders_and_risk()
+            if preset == "classica":
+                orders["orders"][0]["qty"] = "60"
+                orders["orders"][0]["stop_loss_stop_price"] = "300"
+                fp = common.load("trader-risk", "check.py").fingerprint(orders["orders"][0])
+                risk["results"][0]["fingerprint"] = fp
+            propsim.confirm(st, rules, orders, risk, 1, "CONFERMO", {"price": 364.2}, common.parse_now("2026-10-19 10:16"))
+            drop = 357.0 if preset != "classica" else 340.0
+            propsim.tick(st, rules, {"TSLA": drop}, common.parse_now("2026-10-19 10:30"))
+            self.assertEqual(st["status"], status, preset)
+            self.assertEqual(st["positions"], [], preset)
+            if status == "attiva":
+                self.assertTrue(st["days"]["2026-10-19"]["paused"])
+                with self.assertRaises(propsim.SimError):
+                    propsim.confirm(st, rules, orders, dict(risk), 1, "CONFERMO", {"price": 364.2},
+                                    common.parse_now("2026-10-19 11:00"))
+
+    def test_passing_needs_target_positions_and_consistency(self):
+        rules, st = fresh()
+        st["balance"] = 5400.0
+        st["days"] = {"2026-10-%02d" % d: {"start_balance": 5000, "pnl": 20.0, "trades": 1, "paused": False}
+                      for d in range(1, 21)}
+        st["closed"] = [{"entry": 10, "exit": 11, "pnl": 20, "held_seconds": 600} for _ in range(19)]
+        self.assertFalse(propsim.passed(st, rules))  # 19 of 20 positions
+        st["closed"].append({"entry": 10, "exit": 11, "pnl": 20, "held_seconds": 600})
+        self.assertTrue(propsim.passed(st, rules))
+        st["days"]["2026-10-01"]["pnl"] = 300.0  # one day made most of the profit
+        self.assertFalse(propsim.passed(st, rules))
+
+
+class Clock(unittest.TestCase):
+    def job(self, name):
+        return next(j for j in scheduler.JOBS if j["name"] == name)
+
+    def test_slots_follow_new_york(self):
+        orb = self.job("scan_orb")
+        self.assertEqual(scheduler.is_due(orb, common.parse_now("2026-10-19 10:15"), None), (True, "2026-10-19 10:15"))
+        self.assertEqual(scheduler.is_due(orb, common.parse_now("2026-10-19 10:17"), "2026-10-19 10:15")[0], False)
+        self.assertEqual(scheduler.is_due(orb, common.parse_now("2026-10-19 10:40"), "2026-10-19 09:50")[0], False)
+
+    def test_weekends_and_holidays_are_skipped(self):
+        news = self.job("news")
+        self.assertFalse(scheduler.is_due(news, common.parse_now("2026-10-18 10:00"), None)[0])  # Sunday
+        self.assertFalse(scheduler.is_due(news, common.parse_now("2026-12-25 10:00"), None)[0])  # Christmas
+
+    def test_every_n_minutes(self):
+        alerts = self.job("alerts")
+        self.assertEqual(scheduler.is_due(alerts, common.parse_now("2026-10-19 09:33"), None)[1], "2026-10-19 09:32")
+        self.assertFalse(scheduler.is_due(alerts, common.parse_now("2026-10-19 09:20"), None)[0])
+
+    def test_no_job_can_place_an_order(self):
+        for j in scheduler.JOBS:
+            self.assertNotIn("trader-broker", " ".join(j["cmd"]), j["name"])
+
+
+class Server(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import server
+        cls.dir = tempfile.mkdtemp()
+        cls.cwd = os.getcwd()
+        os.chdir(cls.dir)
+        os.makedirs("trader/state")
+        orders, risk = orders_and_risk()
+        common.write_json("trader/orders.json", orders)
+        common.write_json("trader/state/risk.json", risk)
+        propsim.main(["init"])
+        os.environ["DASH_NOW"] = "2026-10-19 10:16"
+        os.environ["DASH_OFFLINE_QUOTES"] = QUOTES
+        server.Handler.password = "pw"
+        cls.srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.base = "http://127.0.0.1:%d" % cls.srv.server_address[1]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        os.chdir(cls.cwd)
+        shutil.rmtree(cls.dir)
+        os.environ.pop("DASH_NOW", None)
+        os.environ.pop("DASH_OFFLINE_QUOTES", None)
+
+    def req(self, path, body=None, auth="pw", header=True):
+        r = urllib.request.Request(self.base + path, data=None if body is None else json.dumps(body).encode())
+        if auth:
+            r.add_header("Authorization", "Basic " + base64.b64encode(("u:" + auth).encode()).decode())
+        if header:
+            r.add_header("X-Trader-Dashboard", "1")
+        try:
+            with urllib.request.urlopen(r) as resp:
+                return resp.status, json.loads(resp.read() or b"null") if path.startswith("/api") else None
+        except urllib.error.HTTPError as e:
+            return e.code, None
+
+    def test_password_and_cross_site_guard(self):
+        self.assertEqual(self.req("/api/state", auth=None)[0], 401)
+        self.assertEqual(self.req("/api/state", auth="wrong")[0], 401)
+        self.assertEqual(self.req("/api/sim/confirm", {"index": 1, "typed": "CONFERMO"}, header=False)[0], 403)
+        self.assertEqual(self.req("/")[0], 200)
+
+    def test_state_and_simulated_confirm(self):
+        code, st = self.req("/api/state")
+        self.assertEqual(code, 200)
+        self.assertTrue(st["sim"]["pending"][0]["can_confirm"])
+        self.assertEqual(self.req("/api/sim/confirm", {"index": 1, "typed": "ok"})[0], 400)
+        code, res = self.req("/api/sim/confirm", {"index": 1, "typed": "CONFERMO"})
+        self.assertEqual(code, 200, res)
+        self.assertEqual(res["result"]["symbol"], "TSLA")
+        code, st = self.req("/api/state")
+        self.assertEqual(len(st["sim"]["positions"]), 1)
+        self.assertFalse(st["sim"]["pending"][0]["can_confirm"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,19 @@
+[Unit]
+Description=Trader scheduler (runs the trader-* skills on the New York clock)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=trader
+WorkingDirectory=/var/lib/trader
+EnvironmentFile=/etc/trader-dashboard.env
+ExecStart=/usr/bin/python3 /opt/day-trader-skill/dashboard/scheduler.py
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/trader
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

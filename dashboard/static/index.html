@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trader · Dashboard</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --ink2: #666666; --grid: #e7e7e7; --axis: #c2c2c2;
+  --border: rgba(11,11,11,0.10); --series: #257de0; --good: #0aac23; --good-text: #006c10;
+  --warning: #fbb315; --serious: #f18a59; --critical: #dc3c3d; --wash: rgba(37,125,224,0.08);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --ink2: #9c9c9c; --grid: #303030; --axis: #474747;
+    --border: rgba(255,255,255,0.10); --series: #338ced; --good: #0aac23; --good-text: #53c556;
+    --wash: rgba(51,140,237,0.12);
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center;
+  padding: 12px 20px; background: var(--surface); border-bottom: 1px solid var(--border); }
+header h1 { font-size: 17px; margin: 0 8px 0 0; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
+  border: 1px solid var(--border); font-size: 12.5px; white-space: nowrap; }
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.sim { background: var(--wash); font-weight: 600; }
+.muted { color: var(--ink2); }
+.spacer { flex: 1; }
+main { max-width: 1280px; margin: 0 auto; padding: 18px 20px 60px; display: grid; gap: 18px; }
+.grid2 { display: grid; gap: 18px; grid-template-columns: minmax(0,1fr) minmax(0,1fr); }
+@media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
+section.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; min-width: 0; }
+section.card h2 { font-size: 15px; margin: 0 0 4px; }
+section.card .sub { color: var(--ink2); font-size: 12.5px; margin: 0 0 12px; }
+.tiles { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); margin: 10px 0 14px; }
+.tile { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+.tile .k { font-size: 12px; color: var(--ink2); }
+.tile .v { font-size: 22px; font-weight: 600; margin: 2px 0 6px; }
+.tile .n { font-size: 12px; color: var(--ink2); }
+.meter { height: 8px; border-radius: 4px; background: var(--grid); overflow: hidden; }
+.meter > div { height: 100%; border-radius: 4px; background: var(--series); }
+.status { display: inline-flex; gap: 6px; align-items: center; font-weight: 600; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+th { font-size: 12px; color: var(--ink2); font-weight: 500; }
+td.num, th.num { text-align: right; }
+.scroll { overflow: auto; max-height: 420px; }
+.up { color: var(--good-text); } .down { color: var(--critical); }
+button { font: inherit; padding: 6px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--ink); cursor: pointer; }
+button.primary { background: var(--series); color: #fff; border-color: transparent; }
+button:disabled { opacity: .45; cursor: not-allowed; }
+input[type=text] { font: inherit; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--axis); background: var(--surface); color: var(--ink); width: 140px; }
+.ticket { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin-bottom: 10px; }
+.ticket .big { font-size: 16px; font-weight: 600; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.msg { font-size: 13px; margin-top: 6px; }
+.empty { color: var(--ink2); padding: 8px 0; }
+.odds { display: flex; height: 26px; border-radius: 6px; overflow: hidden; gap: 2px; margin: 8px 0 4px; }
+.odds > div { display: flex; align-items: center; justify-content: center; font-size: 12px; color: #fff; min-width: 0; overflow: hidden; white-space: nowrap; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--ink2); }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+.news li { margin: 0 0 8px; } .news { padding-left: 18px; margin: 0; }
+.tag { font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--border); color: var(--ink2); margin-right: 4px; }
+#chart { position: relative; }
+#chart svg { display: block; width: 100%; height: 220px; }
+#tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
+  padding: 6px 9px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.15); display: none; white-space: nowrap; }
+details summary { cursor: pointer; color: var(--ink2); font-size: 12.5px; }
+pre { white-space: pre-wrap; font-size: 11.5px; color: var(--ink2); margin: 4px 0 0; max-height: 160px; overflow: auto; }
+.err { color: var(--critical); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Trader</h1>
+  <span class="chip sim" title="Questa pagina non è collegata a nessun broker">SIMULAZIONE · nessun ordine reale</span>
+  <span class="chip" id="mkt">…</span>
+  <span class="chip" id="clock">…</span>
+  <span class="spacer"></span>
+  <span class="muted" id="updated">caricamento…</span>
+</header>
+<main>
+  <section class="card" id="challenge"><h2>Sfida simulata</h2><p class="sub">…</p></section>
+  <div class="grid2">
+    <section class="card" id="pending"><h2>Ordini pronti</h2></section>
+    <section class="card" id="positions"><h2>Posizioni aperte</h2></section>
+  </div>
+  <div class="grid2">
+    <section class="card" id="trade"><h2>Il trade del giorno</h2></section>
+    <section class="card" id="watch"><h2>Watchlist</h2></section>
+  </div>
+  <div class="grid2">
+    <section class="card" id="news"><h2>Notizie</h2></section>
+    <section class="card" id="alerts"><h2>Alert</h2></section>
+  </div>
+  <section class="card" id="history"><h2>Storico operazioni</h2></section>
+  <section class="card" id="jobs"><h2>Pianificatore (VPS)</h2></section>
+</main>
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+const usd = (x, sign) => x == null ? "–" : (sign && x > 0 ? "+" : "") + Number(x).toLocaleString("it-IT", {style: "currency", currency: "USD"});
+const num = (x, d = 2) => x == null ? "–" : Number(x).toLocaleString("it-IT", {minimumFractionDigits: d, maximumFractionDigits: d});
+const pct = (x, sign) => x == null ? "–" : (sign && x > 0 ? "+" : "") + num(x, 2) + " %";
+const cls = (x) => x > 0 ? "up" : x < 0 ? "down" : "";
+const STATUS = {
+  attiva: ["var(--series)", "●", "In corso"], superata: ["var(--good)", "✓", "Superata"],
+  fallita: ["var(--critical)", "✕", "Fallita"],
+};
+function ago(iso) {
+  if (!iso) return "mai";
+  const s = Math.round((Date.now() - Date.parse(iso)) / 1000);
+  if (s < 90) return s + " s fa"; if (s < 5400) return Math.round(s / 60) + " min fa";
+  if (s < 172800) return Math.round(s / 3600) + " h fa"; return Math.round(s / 86400) + " giorni fa";
+}
+const localTime = (iso) => iso ? new Date(iso).toLocaleString("it-IT", {dateStyle: "short", timeStyle: "short"}) : "–";
+const pendingInputs = {};
+let busy = false;
+
+async function post(url, body) {
+  const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json", "X-Trader-Dashboard": "1"}, body: JSON.stringify(body)});
+  const j = await r.json().catch(() => ({error: "risposta non valida"}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+
+function meter(value, max, color) {
+  const w = max > 0 ? Math.max(0, Math.min(100, value / max * 100)) : 0;
+  return `<div class="meter" role="img" aria-label="${num(w, 0)} %"><div style="width:${w}%;background:${color}"></div></div>`;
+}
+function riskColor(used) { return used >= 80 ? "var(--critical)" : used >= 50 ? "var(--warning)" : "var(--series)"; }
+
+function renderChallenge(d) {
+  const el = $("#challenge");
+  if (!d.sim) {
+    el.innerHTML = `<h2>Sfida simulata</h2><p class="empty">Nessuna sfida attiva. Sulla VPS esegui <code>python3 dashboard/propsim.py init</code>.</p>`;
+    return;
+  }
+  const s = d.sim.summary, st = STATUS[s.status] || STATUS.attiva;
+  const dayUsed = s.daily_limit ? s.day_loss / s.daily_limit * 100 : 0;
+  const totalRoom = s.start_balance - s.loss_floor;
+  const ddUsed = totalRoom ? Math.max(0, (s.start_balance - s.equity)) / totalRoom * 100 : 0;
+  const cons = s.consistency_max ? `${s.consistency_pct == null ? "–" : num(s.consistency_pct, 0) + " %"} <span class="muted">/ max ${s.consistency_max} %</span>` : "nessuna";
+  el.innerHTML = `
+    <h2>${esc(s.name)}</h2>
+    <p class="sub"><span class="status" style="color:${st[0]}">${st[1]} ${st[2]}</span>
+      ${s.status_reason ? " · " + esc(s.status_reason) : ""} · conto da ${usd(s.start_balance)} · ${s.trades} operazioni chiuse${s.win_rate != null ? ", " + num(s.win_rate, 0) + " % in profitto" : ""}</p>
+    <div class="tiles">
+      <div class="tile"><div class="k">Equity</div><div class="v">${usd(s.equity)}</div>
+        <div class="n"><span class="${cls(s.profit)}">${usd(s.profit, true)} (${pct(s.profit_pct, true)})</span>${s.open_pnl ? " · aperto " + usd(s.open_pnl, true) : ""}</div></div>
+      <div class="tile"><div class="k">Verso il target (+${s.target_pct} %)</div><div class="v">${num(Math.min(100, s.progress_pct), 0)} %</div>
+        ${meter(s.progress_pct, 100, "var(--good)")}<div class="n">obiettivo ${usd(s.target_equity)}</div></div>
+      <div class="tile"><div class="k">Perdita di oggi</div><div class="v">${usd(s.day_loss)}</div>
+        ${meter(s.day_loss, s.daily_limit, riskColor(dayUsed))}<div class="n">limite ${usd(s.daily_limit)} ${s.daily_limit_fails ? "(fa fallire)" : "(mette in pausa)"}${s.day_paused ? " · <b>in pausa</b>" : ""}</div></div>
+      <div class="tile"><div class="k">Margine dalla perdita massima</div><div class="v">${usd(s.room_to_floor)}</div>
+        ${meter(Math.max(0, s.start_balance - s.equity), totalRoom, riskColor(ddUsed))}<div class="n">soglia ${usd(s.loss_floor)} (−${s.max_loss_pct} %)</div></div>
+      <div class="tile"><div class="k">Posizioni valide</div><div class="v">${s.positions_counted}<span class="muted" style="font-size:14px"> / ${s.min_positions}</span></div>
+        ${meter(s.positions_counted, s.min_positions || 1, "var(--series)")}<div class="n">${s.trading_days} giorni operativi${s.max_days ? " · max " + s.max_days + " giorni" : ""}</div></div>
+      <div class="tile"><div class="k">Consistenza (giorno migliore)</div><div class="v" style="font-size:18px">${cons}</div>
+        <div class="n">quota del profitto fatta nel giorno migliore</div></div>
+    </div>
+    <div id="chart"><div id="tip"></div></div>`;
+  drawCurve(d.sim.curve, s);
+}
+
+function drawCurve(curve, s) {
+  const box = $("#chart");
+  if (!curve || curve.length < 2) { box.insertAdjacentHTML("beforeend", `<p class="empty">La curva dell'equity compare dopo le prime operazioni.</p>`); return; }
+  const W = Math.max(320, box.clientWidth), H = 220, L = 62, R = 74, T = 10, B = 24;
+  const ys = curve.map((p) => p[1]).concat([s.target_equity, s.loss_floor]);
+  let lo = Math.min(...ys), hi = Math.max(...ys); const pad = (hi - lo) * 0.06 || 1; lo -= pad; hi += pad;
+  const x = (i) => L + (W - L - R) * (curve.length === 1 ? 0 : i / (curve.length - 1));
+  const y = (v) => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+  const ticks = [lo + pad, (lo + hi) / 2, hi - pad];
+  let g = ticks.map((t) => `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="var(--grid)" stroke-width="1"/>
+    <text x="${L - 8}" y="${y(t) + 4}" text-anchor="end" font-size="11" fill="var(--ink2)">${num(t, 0)}</text>`).join("");
+  const ref = (v, label) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--axis)" stroke-dasharray="4 4"/>
+    <text x="${W - R + 6}" y="${y(v) + 4}" font-size="11" fill="var(--ink2)">${label}</text>`;
+  const path = curve.map((p, i) => (i ? "L" : "M") + x(i).toFixed(1) + " " + y(p[1]).toFixed(1)).join(" ");
+  const first = new Date(curve[0][0]).toLocaleDateString("it-IT"), last = new Date(curve[curve.length - 1][0]).toLocaleDateString("it-IT");
+  box.insertAdjacentHTML("beforeend", `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Curva dell'equity">
+    ${g}${ref(s.target_equity, "target")}${ref(s.loss_floor, "soglia")}${ref(s.start_balance, "inizio")}
+    <path d="${path}" fill="none" stroke="var(--series)" stroke-width="2" stroke-linejoin="round"/>
+    <text x="${L}" y="${H - 6}" font-size="11" fill="var(--ink2)">${first}</text>
+    <text x="${W - R}" y="${H - 6}" text-anchor="end" font-size="11" fill="var(--ink2)">${last}</text>
+    <line id="xh" y1="${T}" y2="${H - B}" stroke="var(--axis)" visibility="hidden"/>
+    <circle id="xd" r="4" fill="var(--series)" stroke="var(--surface)" stroke-width="2" visibility="hidden"/>
+    <rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent" id="hit"/></svg>`);
+  const svg = box.querySelector("svg"), tip = $("#tip");
+  svg.querySelector("#hit").addEventListener("mousemove", (e) => {
+    const r = svg.getBoundingClientRect(), px = (e.clientX - r.left) * W / r.width;
+    const i = Math.max(0, Math.min(curve.length - 1, Math.round((px - L) / (W - L - R) * (curve.length - 1))));
+    const cx = x(i), cy = y(curve[i][1]);
+    for (const id of ["#xh", "#xd"]) svg.querySelector(id).setAttribute("visibility", "visible");
+    svg.querySelector("#xh").setAttribute("x1", cx); svg.querySelector("#xh").setAttribute("x2", cx);
+    svg.querySelector("#xd").setAttribute("cx", cx); svg.querySelector("#xd").setAttribute("cy", cy);
+    tip.style.display = "block"; tip.innerHTML = `<b>${usd(curve[i][1])}</b><br><span class="muted">${localTime(curve[i][0])}</span>`;
+    const left = cx * r.width / W; tip.style.left = Math.min(left + 12, r.width - 140) + "px"; tip.style.top = (cy * r.height / H - 10) + "px";
+  });
+  svg.querySelector("#hit").addEventListener("mouseleave", () => {
+    tip.style.display = "none"; for (const id of ["#xh", "#xd"]) svg.querySelector(id).setAttribute("visibility", "hidden");
+  });
+}
+
+function ticketText(o) {
+  const p = o.plan || {};
+  return `Compra ${esc(o.qty)} ${esc(o.symbol)} a mercato · stop ${esc(o.stop_loss_stop_price ?? p.stop)} · target ${esc(o.take_profit_limit_price ?? p.target)}`;
+}
+
+function renderPending(d) {
+  const el = $("#pending");
+  const list = (d.sim && d.sim.pending) || [];
+  let h = `<h2>Ordini pronti</h2><p class="sub">Proposti da trader-budget e controllati da trader-risk. Per la sfida vera inseriscili a mano in TraderEvolution; qui li registri nella simulazione scrivendo CONFERMO.</p>`;
+  if (!list.length) h += `<p class="empty">Nessun ordine proposto in questo momento.</p>`;
+  for (const c of list) {
+    const o = c.order, p = o.plan || {};
+    const v = c.verdict === "PASS" ? `<span style="color:var(--good-text)">✓ PASS</span>` : c.verdict === "BLOCK" ? `<span class="down">✕ BLOCK</span>` : `<span class="muted">non controllato</span>`;
+    h += `<div class="ticket"><div class="big">${ticketText(o)}</div>
+      <div class="muted">${esc(o.why || "")}</div>
+      <div class="msg">Rischio massimo ${usd(p.max_loss)} · entrata di piano ${esc(p.entry ?? "–")} alle ${esc(p.entry_time ?? "–")} · chiudere entro ${esc(p.flat_by ?? "15:55")} NY · trader-risk: ${v}</div>
+      ${c.can_confirm ? `<div class="row"><input type="text" placeholder="scrivi CONFERMO" data-idx="${c.index}" value="${esc(pendingInputs[c.index] || "")}" autocomplete="off">
+        <button class="primary" data-confirm="${c.index}">Esegui in simulazione</button></div>` : `<div class="msg muted">${esc(c.why_not)}</div>`}
+      <div class="msg" id="pmsg${c.index}"></div></div>`;
+  }
+  el.innerHTML = h;
+  el.querySelectorAll("input[data-idx]").forEach((i) => i.addEventListener("input", () => { pendingInputs[i.dataset.idx] = i.value; }));
+  el.querySelectorAll("button[data-confirm]").forEach((b) => b.addEventListener("click", async () => {
+    const idx = Number(b.dataset.confirm), typed = (pendingInputs[idx] || "").trim(), m = $("#pmsg" + idx);
+    if (typed !== "CONFERMO") { m.innerHTML = `<span class="err">Scrivi esattamente CONFERMO.</span>`; return; }
+    b.disabled = true; busy = true;
+    try { const r = await post("/api/sim/confirm", {index: idx, typed}); delete pendingInputs[idx];
+      m.textContent = `Aperta in simulazione a ${num(r.result.entry)}.`; await refresh(); }
+    catch (e) { m.innerHTML = `<span class="err">${esc(e.message)}</span>`; b.disabled = false; }
+    busy = false;
+  }));
+}
+
+function renderPositions(d) {
+  const el = $("#positions"), pos = (d.sim && d.sim.positions) || [];
+  let h = `<h2>Posizioni aperte</h2><p class="sub">Prezzi gratuiti e ritardati: lo stop e il target veri li gestisce il broker. Le posizioni si chiudono da sole a stop, target o all'orario di fine giornata.</p>`;
+  if (!pos.length) { el.innerHTML = h + `<p class="empty">Nessuna posizione aperta.</p>`; return; }
+  h += `<div class="scroll"><table><tr><th>Titolo</th><th class="num">Azioni</th><th class="num">Entrata</th><th class="num">Ultimo</th><th class="num">Stop</th><th class="num">Target</th><th class="num">P&L</th><th></th></tr>`;
+  for (const p of pos) {
+    const pnl = (p.last_price - p.entry) * p.qty;
+    h += `<tr><td><b>${esc(p.symbol)}</b><div class="muted">${esc(p.setup || "")} · entro ${esc(p.flat_by)}</div></td><td class="num">${p.qty}</td><td class="num">${num(p.entry)}</td>
+      <td class="num">${num(p.last_price)}</td><td class="num">${num(p.stop)}</td><td class="num">${num(p.target)}</td>
+      <td class="num ${cls(pnl)}">${usd(pnl, true)}</td><td><button data-close="${p.id}">Chiudi</button></td></tr>`;
+  }
+  el.innerHTML = h + `</table></div><div class="msg" id="cmsg"></div>`;
+  el.querySelectorAll("button[data-close]").forEach((b) => b.addEventListener("click", async () => {
+    if (b.dataset.armed !== "1") { b.dataset.armed = "1"; b.textContent = "Sicuro?"; return; }
+    b.disabled = true; busy = true;
+    try { await post("/api/sim/close", {id: Number(b.dataset.close)}); await refresh(); }
+    catch (e) { $("#cmsg").innerHTML = `<span class="err">${esc(e.message)}</span>`; b.disabled = false; }
+    busy = false;
+  }));
+}
+
+function renderTrade(d) {
+  const el = $("#trade"), e = d.entry, p = d.plan, tm = d.timemachine;
+  let h = `<h2>Il trade del giorno</h2>`;
+  if (!e && !p) { el.innerHTML = h + `<p class="empty">Nessun segnale di entrata ancora.</p>`; return; }
+  if (e) h += `<p><b>${esc(e.symbol)}</b> · ${esc(e.setup)} · entrata <b>${e.status === "triggered" ? "scattata" : esc(e.status)}</b> ${e.time ? "alle " + esc(e.time) + " NY" : ""} a ${num(e.price)} <span class="muted">(${esc(e.date)})</span><br><span class="muted">${esc(e.reason || "")}</span></p>`;
+  if (p) h += `<p>Piano: stop <b>${num(p.stop)}</b> (${esc(p.stop_label || p.stop_rule)}), target <b>${num(p.target)}</b> (${esc(p.target_label || "")}), rischio ${num(p.risk_per_share)} $ per azione, chiusura entro ${esc(p.flat_by)} NY.</p>`;
+  if (tm && tm.mc) {
+    const m = tm.mc, parts = [["Target prima", m.p_target, "var(--good)"], ["Stop prima", m.p_stop, "var(--critical)"], ["Nessuno dei due", m.p_neither, "var(--axis)"]];
+    h += `<p class="sub" style="margin:10px 0 0">Time Machine: ${num(m.replays, 0)} simulazioni del resto della giornata</p>
+      <div class="odds" role="img" aria-label="${parts.map((x) => x[0] + " " + num(x[1] * 100, 1) + " %").join(", ")}">
+      ${parts.map((x) => `<div style="width:${x[1] * 100}%;background:${x[2]}" title="${x[0]}: ${num(x[1] * 100, 1)} %">${x[1] > 0.12 ? num(x[1] * 100, 1) + " %" : ""}</div>`).join("")}</div>
+      <div class="legend">${parts.map((x) => `<span><i style="background:${x[2]}"></i>${x[0]} ${num(x[1] * 100, 1)} %</span>`).join("")}</div>`;
+    if (tm.history) { const hs = tm.history; h += `<p class="msg">Nelle ultime ${hs.sessions} sedute il setup è scattato ${hs.triggered} volte: ${hs.target} target, ${hs.stop} stop, ${hs.close} né l'uno né l'altro.</p>`; }
+    h += `<p class="msg"><b>${esc(tm.verdict || "")}</b></p>`;
+  }
+  el.innerHTML = h;
+}
+
+function renderWatch(d) {
+  const el = $("#watch"), w = d.watchlist, scan = {};
+  for (const r of (d.entry_scan && d.entry_scan.rows) || []) scan[r.symbol] = r.result || {};
+  let h = `<h2>Watchlist</h2>`;
+  if (!w || !(w.hits || []).length) { el.innerHTML = h + `<p class="empty">Lo scanner non ha ancora trovato nulla.</p>`; return; }
+  h += `<p class="sub">${esc(w.mode)} · ${esc(w.as_of)} · ${w.hits.length} titoli su ${w.scanned ?? "?"} analizzati</p><div class="scroll"><table>
+    <tr><th>Titolo</th><th>Setup</th><th class="num">Prezzo</th><th class="num">Sopra il range</th><th>Entrata</th></tr>`;
+  for (const r of w.hits) {
+    const s = scan[r.symbol] || {};
+    const st = s.status === "triggered" ? `<span style="color:var(--good-text)">✓ scattata</span>` : s.status ? esc(s.status) : `<span class="muted">–</span>`;
+    h += `<tr><td><b>${esc(r.symbol)}</b></td><td>${esc((r.setups || []).join(", "))}</td><td class="num">${num(r.price ?? r.close)}</td><td class="num">${r.pct_over != null ? pct(r.pct_over) : "–"}</td><td>${st}</td></tr>`;
+  }
+  el.innerHTML = h + `</table></div>`;
+}
+
+function renderNews(d) {
+  const el = $("#news"), n = d.news || {};
+  let h = `<h2>Notizie</h2><p class="sub">Yahoo Finance e 8-K della SEC sui titoli che segui · aggiornate ${ago(n.checked)}</p>`;
+  const moves = (n.moves || []).filter((m) => m.moving);
+  if (moves.length) h += `<p>${moves.map((m) => `<span class="chip"><b>${esc(m.ticker || m.symbol)}</b> <span class="${cls(m.pct)}">${pct(m.pct, true)}</span></span>`).join(" ")}</p>`;
+  if (!(n.items || []).length) { el.innerHTML = h + `<p class="empty">Nessuna notizia ancora.</p>`; return; }
+  h += `<div class="scroll"><ul class="news">` + n.items.slice(0, 40).map((i) => `<li><b>${esc((i.touches || []).join(", ") || i.ticker || "")}</b> ${(i.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}
+    ${/^https?:\/\//.test(i.link || i.url || "") ? `<a href="${esc(i.link || i.url)}" target="_blank" rel="noopener noreferrer">${esc(i.title)}</a>` : esc(i.title)}
+    <div class="muted">${esc(i.source || "")} · ${localTime(i.time || i.published || i.fetched)}</div></li>`).join("") + `</ul></div>`;
+  el.innerHTML = h;
+}
+
+function renderAlerts(d) {
+  const el = $("#alerts"), f = d.alert_feed || {}, rules = (d.alerts && d.alerts.rules) || [];
+  let h = `<h2>Alert</h2><p class="sub">${rules.length} regole attive · controllate ogni 2 minuti a mercato aperto · ultimo controllo ${ago(f.checked)}</p>`;
+  if (rules.length) h += `<p>${rules.map((r) => `<span class="chip">${esc(r.symbol)} ${esc(r.type)} ${esc(r.price ?? r.at ?? "")}</span>`).join(" ")}</p>`;
+  h += (f.rings || []).length ? `<div class="scroll"><table>${f.rings.map((r) => `<tr><td class="muted">${localTime(r.at)}</td><td>${esc(r.message || JSON.stringify(r))}</td></tr>`).join("")}</table></div>` : `<p class="empty">Nessun alert è suonato.</p>`;
+  el.innerHTML = h;
+}
+
+function renderHistory(d) {
+  const el = $("#history"), c = (d.sim && d.sim.closed) || [], ev = (d.sim && d.sim.events) || [];
+  let h = `<h2>Storico operazioni</h2>`;
+  if (!c.length) h += `<p class="empty">Ancora nessuna operazione chiusa.</p>`;
+  else {
+    h += `<div class="scroll"><table><tr><th>Chiusa</th><th>Titolo</th><th class="num">Azioni</th><th class="num">Entrata</th><th class="num">Uscita</th><th>Motivo</th><th class="num">P&L</th></tr>`;
+    h += c.map((t) => `<tr><td>${localTime(t.closed_at)}</td><td><b>${esc(t.symbol)}</b></td><td class="num">${t.qty}</td><td class="num">${num(t.entry)}</td><td class="num">${num(t.exit)}</td><td>${esc(t.reason)}</td><td class="num ${cls(t.pnl)}">${usd(t.pnl, true)}</td></tr>`).join("") + `</table></div>`;
+  }
+  if (ev.length) h += `<details style="margin-top:10px"><summary>Registro della sfida</summary><pre>${ev.map((e) => localTime(e.at) + "  " + esc(e.text)).join("\n")}</pre></details>`;
+  el.innerHTML = h;
+}
+
+function renderJobs(d) {
+  const el = $("#jobs"), st = (d.scheduler && d.scheduler.jobs) || {}, hb = d.scheduler && d.scheduler.heartbeat;
+  const alive = hb && (Date.now() - Date.parse(hb)) < 120000;
+  let h = `<h2>Pianificatore (VPS)</h2><p class="sub"><span class="status" style="color:${alive ? "var(--good-text)" : "var(--critical)"}">${alive ? "● attivo" : "✕ fermo"}</span> · ultimo battito ${ago(hb)} · orari di New York, solo nei giorni di borsa</p>
+    <div class="scroll"><table><tr><th>Lavoro</th><th>Quando (NY)</th><th>Ultima esecuzione</th><th>Esito</th><th></th></tr>`;
+  for (const j of d.jobs) {
+    const r = st[j.name] || {};
+    const ok = r.running ? `<span class="muted">in corso…</span>` : r.code == null ? `<span class="muted">–</span>` : (r.code === 0 || (r.code === 1 && ["news", "entry_watchlist"].includes(j.name))) ? `<span style="color:var(--good-text)">✓ ok</span>` : `<span class="down">✕ codice ${r.code}</span>`;
+    h += `<tr><td>${esc(j.label)}<details><summary>output</summary><pre>${esc(r.output || "")}</pre></details></td><td>${esc(j.when)}</td><td>${localTime(r.finished || r.started)}${r.seconds != null ? ` <span class="muted">(${r.seconds} s)</span>` : ""}</td><td>${ok}</td>
+      <td><button data-run="${j.name}">Esegui ora</button></td></tr>`;
+  }
+  el.innerHTML = h + `</table></div>`;
+  el.querySelectorAll("button[data-run]").forEach((b) => b.addEventListener("click", async () => {
+    b.disabled = true; try { await post("/api/run", {job: b.dataset.run}); b.textContent = "Avviato"; setTimeout(refresh, 3000); } catch (e) { b.textContent = e.message; }
+  }));
+}
+
+function renderHeader(d) {
+  const m = d.market;
+  $("#mkt").innerHTML = `<span class="dot" style="background:${m.open ? "var(--good)" : "var(--axis)"}"></span> NYSE ${m.open ? "aperta" : "chiusa"}${m.open ? "" : m.next_open ? " · riapre " + esc(m.next_open.slice(5)) + " NY" : ""}`;
+  $("#clock").textContent = `New York ${m.now_new_york.slice(11)} · Italia ${new Date().toLocaleTimeString("it-IT", {hour: "2-digit", minute: "2-digit"})}`;
+  $("#updated").textContent = "aggiornato " + new Date().toLocaleTimeString("it-IT");
+}
+
+async function refresh() {
+  try {
+    const r = await fetch("/api/state", {cache: "no-store"});
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || r.statusText);
+    const focused = document.activeElement && document.activeElement.matches("input[data-idx]") ? document.activeElement.dataset.idx : null;
+    renderHeader(d); renderChallenge(d); renderPending(d); renderPositions(d); renderTrade(d);
+    renderWatch(d); renderNews(d); renderAlerts(d); renderHistory(d); renderJobs(d);
+    if (focused) { const i = document.querySelector(`input[data-idx="${focused}"]`); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
+  } catch (e) {
+    $("#updated").innerHTML = `<span class="err">errore: ${esc(e.message)}</span>`;
+  }
+}
+refresh();
+setInterval(() => { if (!busy) refresh(); }, 15000);
+window.addEventListener("resize", () => { clearTimeout(window._rz); window._rz = setTimeout(refresh, 300); });
+</script>
+</body>
+</html>

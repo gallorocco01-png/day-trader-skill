@@ -270,6 +270,26 @@ class ChartData(unittest.TestCase):
             shutil.rmtree(tmp)
 
 
+class ForexHtml(unittest.TestCase):
+    def test_forex_page_carries_its_own_manifest_in_the_html(self):
+        import server
+        with open(os.path.join(server.STATIC, "index.html"), "rb") as fh:
+            page = fh.read()
+        fxp = server.as_forex(page)
+        self.assertIn(b'href="/forex.webmanifest"', fxp)
+        self.assertNotIn(b'href="/manifest.webmanifest"', fxp)
+        self.assertIn(b"<title>Forex</title>", fxp)
+        self.assertIn(b'content="Forex"', fxp)
+        self.assertIn(b'href="/icon-forex-192.png"', fxp)
+        self.assertIn(b'href="/manifest.webmanifest"', page)      # the stock page is untouched
+        with open(os.path.join(server.STATIC, "login.html"), "rb") as fh:
+            login = server.as_forex(fh.read(), login=True)
+        self.assertIn(b'href="/forex.webmanifest"', login)
+        self.assertIn("Forex \u00b7 Accesso".encode(), login)
+        with self.assertRaises(ValueError):
+            server.as_forex(b"<html></html>")
+
+
 class SeparateApp(unittest.TestCase):
     def test_push_goes_only_to_the_matching_app(self):
         import push

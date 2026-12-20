@@ -98,3 +98,50 @@ journalctl -u trader-scheduler -f
 
 Nella pagina, la sezione "Pianificatore" mostra l'ultima esecuzione e
 l'output di ogni lavoro, con il pulsante "Esegui ora".
+
+## Forex automatico (simulato)
+
+Nella scheda **Forex** gira una seconda prova, separata da quella sulle
+azioni: un conto finto da 10.000 $ con regole tipo FTMO (obiettivo +10 %,
+perdita massima giornaliera 5 %, perdita massima 10 %). Funziona **come un
+conto MT5 manuale**: ogni segnale diventa un ordine (BUY/SELL, lotti, SL, TP)
+e ti arriva una notifica; nella scheda Forex premi **Autorizza** (o
+Rifiuta) entro 10 minuti. Dopo, stop, target e uscite sono automatici. Sono
+soldi finti e non c'è nessun broker collegato. Con `"confirm": false` in
+`forex.json` entra da solo.
+
+Una strategia per settimana (`"schedule"` in `forex.json`): dal 21 al 27
+dicembre solo la **A**, dal 28 dicembre al 3 gennaio solo la **B**. Ogni 5 minuti, da domenica alle 23:00 a venerdì alle 23:00 (ora
+italiana), `dashboard/forexsim.py`:
+
+- legge le candele a 5 minuti di EURUSD, GBPUSD, USDJPY, AUDUSD, USDCAD
+  (Yahoo, gratis e ritardate);
+- legge il calendario economico della settimana (ForexFactory): banche
+  centrali, inflazione, lavoro, PIL;
+- **strategia A (trend)**: su candele da 15 minuti, se la media a 20 è sopra
+  quella a 50 ed entrambe salgono, compra quando il prezzo torna sulla media a
+  20 e riparte (al contrario per vendere). Stop a 1,5 volte il movimento medio,
+  target al doppio del rischio;
+- **strategia B (apertura di Londra)**: segna massimo e minimo della notte
+  (01:00-08:00) e tra le 8:00 e le 11:00 entra sulla prima chiusura fuori dal
+  range. Stop a metà range, target al doppio del rischio;
+- **filtro notizie**: niente entrate 30 minuti prima e dopo una notizia ad
+  alto impatto sulle due valute della coppia; le posizioni aperte su quella
+  coppia si chiudono 5 minuti prima;
+- rischio 0,5 % a operazione, massimo 2 posizioni e 4 operazioni al giorno,
+  stop per la giornata a −2,5 %, tutto chiuso alle 21:30.
+
+Da riga di comando: `forexsim.py approve --id 3` / `reject --id 3`.
+
+Le regole sono in `/var/lib/trader/trader/forex.json` (si crea da solo al
+primo giro). Pausa e ripresa con il pulsante nella scheda Forex. Per
+ricominciare da zero:
+
+```bash
+cd /var/lib/trader && sudo -u trader python3 /opt/day-trader-skill/dashboard/forexsim.py reset
+```
+
+I risultati sono un'approssimazione: prezzi medi ritardati, spread e
+commissioni fissi. Per una sfida vera su MT5 (es. FTMO) serve un passaggio
+in più: la libreria Python di MetaTrader 5 funziona solo su Windows, quindi
+non su questa VPS Linux.

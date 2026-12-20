@@ -84,9 +84,21 @@ def build_state():
                       "pending": propsim.pending_orders(d["orders"], d["risk"], sim, today)}
     else:
         out["sim"] = None
-    out["jobs"] = [{"name": j["name"], "label": j["label"],
-                    "when": ", ".join(j["at"]) if j.get("at") else "ogni %d min, %s-%s" % (j["every"], j["from"], j["to"])}
-                   for j in scheduler.JOBS]
+    out["jobs"] = []
+    for j in scheduler.JOBS:
+        nxt = scheduler.next_run(j, now)
+        out["jobs"].append({"name": j["name"], "label": j["label"], "next_utc": common.iso_z(nxt) if nxt else None,
+                            "when": ", ".join(j["at"]) if j.get("at") else
+                            "ogni %d min, %s-%s" % (j["every"], j["from"], j["to"])})
+    nxt_open = out["market"].get("next_open")
+    if nxt_open:
+        al = common.alerts()
+        out["market"]["next_open_utc"] = common.iso_z(al.eastern_to_utc(
+            datetime.datetime.strptime(nxt_open, "%Y-%m-%d %H:%M")))
+    if out["market"].get("closes"):
+        al = common.alerts()
+        out["market"]["closes_utc"] = common.iso_z(al.eastern_to_utc(datetime.datetime.strptime(
+            out["market"]["date"] + " " + out["market"]["closes"], "%Y-%m-%d %H:%M")))
     return out
 
 

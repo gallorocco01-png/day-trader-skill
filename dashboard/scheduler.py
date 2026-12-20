@@ -105,6 +105,27 @@ def is_due(job, now_utc, last_slot):
     return True, slot
 
 
+def next_run(job, now_utc, days=10):
+    """naive UTC of the job's next slot after now_utc (None if none in `days` days)."""
+    al = common.alerts()
+    local = common.ny(now_utc)
+    if job.get("at"):
+        slots = [_hm(t) for t in job["at"]]
+    else:
+        slots = list(range(_hm(job["from"]), _hm(job["to"]) + 1, int(job["every"])))
+    for k in range(days):
+        d = local.date() + datetime.timedelta(days=k)
+        if job.get("weekdays") is not None and d.weekday() not in job["weekdays"]:
+            continue
+        if job.get("trading_days", True) and not al.trading_day(d)[0]:
+            continue
+        for m in slots:
+            utc = al.eastern_to_utc(datetime.datetime.combine(d, datetime.time(m // 60, m % 60)))
+            if utc > now_utc:
+                return utc
+    return None
+
+
 # ---------------------------------------------------------------- feeds
 
 def notify(text):

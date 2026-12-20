@@ -223,6 +223,43 @@ class Server(unittest.TestCase):
         self.assertEqual(self.req("/api/sim/confirm", {"index": 1, "typed": "CONFERMO"}, header=False)[0], 403)
         self.assertEqual(self.req("/")[0], 200)
 
+    def test_login_page_sets_a_cookie_that_opens_the_app(self):
+        import http.client
+        port = self.srv.server_address[1]
+        c = http.client.HTTPConnection("127.0.0.1", port)
+        c.request("GET", "/")
+        r = c.getresponse(); r.read()
+        self.assertEqual((r.status, r.getheader("Location")), (303, "/login"))
+        c.request("POST", "/api/login", body='{"password": "nope"}', headers={"X-Trader-Dashboard": "1"})
+        r = c.getresponse(); r.read()
+        self.assertEqual(r.status, 401)
+        c.request("POST", "/api/login", body='{"password": "pw"}', headers={"X-Trader-Dashboard": "1"})
+        r = c.getresponse(); r.read()
+        self.assertEqual(r.status, 200)
+        cookie = r.getheader("Set-Cookie").split(";")[0]
+        self.assertIn("HttpOnly", r.getheader("Set-Cookie"))
+        c.request("GET", "/api/state", headers={"Cookie": cookie})
+        r = c.getresponse(); r.read()
+        self.assertEqual(r.status, 200)
+        c.request("POST", "/api/login", body='{"password": " pw "}', headers={"X-Trader-Dashboard": "1"})
+        r = c.getresponse(); r.read()
+        self.assertEqual(r.status, 200)  # a stray space from the phone keyboard is ignored
+        c.request("GET", "/api/state", headers={"Cookie": "trader_session=forged"})
+        r = c.getresponse(); r.read()
+        self.assertEqual(r.status, 401)
+
+    def test_too_many_wrong_passwords_lock_the_address(self):
+        import server
+        server._fails["203.0.113.9"] = (server.MAX_FAILS, __import__("time").time())
+        try:
+            r = urllib.request.Request(self.base + "/api/login", data=b'{"password": "pw"}',
+                                       headers={"X-Trader-Dashboard": "1", "X-Forwarded-For": "203.0.113.9"})
+            with self.assertRaises(urllib.error.HTTPError) as cm:
+                urllib.request.urlopen(r)
+            self.assertEqual(cm.exception.code, 429)
+        finally:
+            server._fails.clear()
+
     def test_state_and_simulated_confirm(self):
         code, st = self.req("/api/state")
         self.assertEqual(code, 200)

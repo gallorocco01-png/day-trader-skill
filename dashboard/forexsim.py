@@ -27,6 +27,7 @@ mid prices plus a fixed spread and commission).
     python3 dashboard/forexsim.py status
     python3 dashboard/forexsim.py approve --id 3    # authorize a waiting order
     python3 dashboard/forexsim.py reject --id 3
+    python3 dashboard/forexsim.py test              # a practice order: same buttons, doesn't count
     python3 dashboard/forexsim.py pause | resume
     python3 dashboard/forexsim.py reset             # archive and start over
 
@@ -383,7 +384,7 @@ def spread(pair, rules):
 
 def open_pnl(state, last):
     return sum(pnl_usd(p["pair"], p["side"], p["units"], p["entry"], last[p["pair"]])
-               for p in state["positions"] if p["pair"] in last)
+               for p in state["positions"] if p["pair"] in last and not p.get("test"))
 
 
 def day_row(state, day, balance):
@@ -411,6 +412,12 @@ def _close(state, rules, pos, price, now, reason):
     pnl = pnl_usd(pos["pair"], pos["side"], pos["units"], pos["entry"], price)
     pnl -= rules["commission_per_lot"] * pos["units"] / 100000
     state["positions"] = [p for p in state["positions"] if p["id"] != pos["id"]]
+    if pos.get("test"):   # a practice trade: shown, but never touches the balance, the days or the stats
+        t = dict(pos, exit=round(price, 5), closed_at=common.iso_z(now), reason=reason, pnl=_r2(pnl),
+                 pips=round((price - pos["entry"]) * (1 if pos["side"] == "long" else -1) / pip(pos["pair"]), 1))
+        state["tests"] = (state.get("tests", []) + [t])[-20:]
+        _event(state, now, "PROVA %s %s chiusa (%s): %+.2f $ (non conta)" % (pos["pair"], pos["side"], reason, pnl))
+        return t
     state["balance"] = _r2(state["balance"] + pnl)
     day = rome(now).date().isoformat()
     row = day_row(state, day, state["balance"] - pnl)
@@ -447,7 +454,11 @@ def manage(state, rules, bars_by_pair, cal, now):
         bars = [b for b in bars_by_pair.get(pos["pair"], []) if b["t"] >= datetime.datetime.strptime(
             pos["checked"], "%Y-%m-%dT%H:%M:%SZ")]
         done = None
-        for b in bars:
+        if pos.get("test") and now >= datetime.datetime.strptime(pos["opened_at"], "%Y-%m-%dT%H:%M:%SZ") + \
+                datetime.timedelta(minutes=rules.get("test_minutes", 3)):
+            lastbars = bars_by_pair.get(pos["pair"], [])
+            done = (lastbars[-1]["c"], "prova finita") if lastbars else None
+        for b in ([] if done else bars):
             long_ = pos["side"] == "long"
             hit_stop = b["l"] <= pos["stop"] if long_ else b["h"] >= pos["stop"]
             hit_tgt = b["h"] >= pos["target"] if long_ else b["l"] <= pos["target"]
@@ -473,11 +484,11 @@ def manage(state, rules, bars_by_pair, cal, now):
     return closed
 
 
-def enter(state, rules, pair, strat, sig, price, now):
+def enter(state, rules, pair, strat, sig, price, now, test=False):
     sp = spread(pair, rules)
     entry = price + sp if sig["side"] == "long" else price - sp   # the spread is paid on the way in
     dist = sig["stop_dist"] + sp
-    risk = state["balance"] * rules["risk_per_trade_pct"] / 100
+    risk = rules.get("test_risk_usd", 10.0) if test else state["balance"] * rules["risk_per_trade_pct"] / 100
     units = units_for(pair, risk, dist, entry)
     if units < 1000:
         return None
@@ -489,7 +500,10 @@ def enter(state, rules, pair, strat, sig, price, now):
            "checked": common.iso_z(now)}
     state["next_id"] += 1
     state["positions"].append(pos)
-    day_row(state, rome(now).date().isoformat(), state["balance"])["trades"] += 1
+    if test:
+        pos["test"] = True
+    else:
+        day_row(state, rome(now).date().isoformat(), state["balance"])["trades"] += 1
     _event(state, now, "%s %s aperta (%s): %s lotti a %s, stop %s, target %s" % (
         pair, pos["side"], strat, pos["lots"], pos["entry"], pos["stop"], pos["target"]))
     return pos
@@ -523,19 +537,20 @@ def mt5_ticket(pair, side, lots, sl, tp):
     return "%s %.2f %s · SL %s · TP %s" % ("BUY" if side == "long" else "SELL", lots, pair, sl, tp)
 
 
-def make_order(state, rules, pair, strat, sig, price, now):
+def make_order(state, rules, pair, strat, sig, price, now, test=False):
     """A waiting order, in MT5 terms, priced at the current quote (re-priced on Autorizza)."""
     sp = spread(pair, rules)
     entry = price + sp if sig["side"] == "long" else price - sp
     dist = sig["stop_dist"] + sp
-    units = units_for(pair, state["balance"] * rules["risk_per_trade_pct"] / 100, dist, entry)
+    risk = rules.get("test_risk_usd", 10.0) if test else state["balance"] * rules["risk_per_trade_pct"] / 100
+    units = units_for(pair, risk, dist, entry)
     if units < 1000:
         return None
     sgn, dec = (1 if sig["side"] == "long" else -1), (3 if pair.endswith("JPY") else 5)
     o = {"id": state.setdefault("next_order", 1), "pair": pair, "strategy": strat, "side": sig["side"],
          "stop_dist": sig["stop_dist"], "price": round(price, dec), "lots": round(units / 100000, 2),
          "sl": round(entry - sgn * dist, dec), "tp": round(entry + sgn * 2 * dist, dec),
-         "risk_usd": _r2(state["balance"] * rules["risk_per_trade_pct"] / 100), "created": common.iso_z(now),
+         "risk_usd": _r2(risk), "created": common.iso_z(now), "test": bool(test),
          "expires": common.iso_z(now + datetime.timedelta(minutes=rules["order_valid_min"]))}
     o["ticket"] = mt5_ticket(pair, o["side"], o["lots"], o["sl"], o["tp"])
     state["next_order"] = o["id"] + 1
@@ -565,13 +580,18 @@ def approve(state, rules, order_id, price, now, cal=None):
     if o["expires"] <= common.iso_z(now):
         _log_order(state, o, now, "scaduto")
         raise FxError("l'ordine è scaduto: aspettiamo il prossimo segnale")
-    why = entry_block(state, rules, o["pair"], now, cal)
+    if o.get("test"):   # practice: only needs an open market and a free pair
+        why = ("mercato forex chiuso" if not fx_open(now) else
+               "già una posizione su %s" % o["pair"] if any(p["pair"] == o["pair"] for p in state["positions"]) else None)
+    else:
+        why = entry_block(state, rules, o["pair"], now, cal)
     if why:
         _log_order(state, o, now, "non eseguito: " + why)
         raise FxError("non posso aprirlo: " + why)
     if not price:
         raise FxError("non ho il prezzo di %s adesso: riprova tra un minuto" % o["pair"])
-    pos = enter(state, rules, o["pair"], o["strategy"], {"side": o["side"], "stop_dist": o["stop_dist"]}, price, now)
+    pos = enter(state, rules, o["pair"], o["strategy"], {"side": o["side"], "stop_dist": o["stop_dist"]}, price, now,
+                test=bool(o.get("test")))
     if not pos:
         _log_order(state, o, now, "non eseguito: stop troppo largo per il rischio")
         raise FxError("lo stop è troppo largo per il rischio consentito")
@@ -694,6 +714,32 @@ def run_tick(now, offline=None):
     return {"market": "aperto", "result": res, "summary": summary(state, rules, last)}
 
 
+def make_test_order(now, offline=None, pair="EURUSD", notify=True):
+    """A practice order (BUY, 15-pip stop, 2R target, 10 $ risk) that waits for Autorizza like a real one.
+    Once authorized it closes by itself after 3 minutes and is never counted in the results."""
+    rules = load_rules()
+    if not fx_open(now):
+        raise FxError("il mercato forex è chiuso: riprova da domenica sera alle 23:00")
+    price = fetch_bars(pair, offline)[-1]["c"]
+    with locked():
+        state = load_state(rules, now)
+        if any(o.get("test") for o in state.get("pending", [])):
+            raise FxError("c'è già un ordine di prova in attesa")
+        o = make_order(state, rules, pair, "prova", {"side": "long", "stop_dist": 15 * pip(pair)}, price, now, test=True)
+        if not o:
+            raise FxError("ordine di prova troppo piccolo")
+        common.write_json(STATE_PATH, state)
+    if notify:
+        try:
+            import push
+            push.send("PROVA · Autorizza %s" % o["ticket"].split(" · ")[0],
+                      "Ordine di prova: non conta nei risultati. Apri Forex e premi Autorizza (valido 10 minuti).",
+                      url="/forex", tag="fx-order-%s" % o["id"], urgent=True)
+        except Exception as e:   # a notification must never stop the order
+            print("push: %s" % e, file=sys.stderr)
+    return o
+
+
 def authorize(order_id, yes, now, offline=None):
     """Autorizza / Rifiuta from the dashboard or the command line (fetches a fresh price first)."""
     rules = load_rules()
@@ -716,7 +762,7 @@ def authorize(order_id, yes, now, offline=None):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Automatic forex paper trading with a news filter.")
-    ap.add_argument("cmd", choices=["tick", "status", "pause", "resume", "reset", "approve", "reject"])
+    ap.add_argument("cmd", choices=["tick", "status", "pause", "resume", "reset", "approve", "reject", "test"])
     ap.add_argument("--id", type=int)
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--now", help="ISO time (UTC if no offset) for tests")
@@ -729,6 +775,14 @@ def main(argv=None):
     rules = load_rules()
     if a.cmd == "tick":
         doc = run_tick(now, a.offline)
+    elif a.cmd == "test":
+        try:
+            o = make_test_order(now, a.offline)
+        except FxError as e:
+            print("forexsim: %s" % e, file=sys.stderr)
+            return 1
+        doc = {"order": o, "summary": summary(load_state(rules, now), rules)}
+        print("Ordine di prova creato: %s" % o["ticket"])
     elif a.cmd in ("approve", "reject"):
         try:
             doc = authorize(a.id, a.cmd == "approve", now, a.offline)

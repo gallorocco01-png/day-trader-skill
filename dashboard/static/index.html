@@ -641,7 +641,7 @@ function renderNotif() {
 }
 
 /* ------------------------------------------------------------ forex (automatic, simulated) */
-const STRAT = {trend: "A · trend", london: "B · apertura Londra"};
+const STRAT = {trend: "A · trend", london: "B · apertura Londra", prova: "PROVA · non conta"};
 const fxPx = (x, pair) => x == null ? "–" : Number(x).toFixed(String(pair || "").endsWith("JPY") ? 3 : 5);
 function renderFxOrders() {
   const F = D.forex, el = $("#fx-orders"), list = (F && F.pending) || [];

@@ -247,6 +247,29 @@ class PracticeTrade(unittest.TestCase):
             fx.make_test_order(self.t0, self.data, notify=False)
 
 
+class ChartData(unittest.TestCase):
+    def test_chart_bars_validates_symbols_and_reads_bars(self):
+        import server
+        tmp = tempfile.mkdtemp()
+        try:
+            with open(os.path.join(tmp, "EURUSD.json"), "w") as fh:
+                fh.write(yahoo_json(bars(UTC(2026, 12, 21, 8, 0), 12, lambda i: 1.1 + 0.0001 * i)))
+            with open(os.path.join(tmp, "TSLA.json"), "w") as fh:
+                fh.write(yahoo_json(bars(UTC(2026, 12, 21, 14, 30), 5, lambda i: 300 + i)))
+            os.environ["DASH_OFFLINE_CHART"] = tmp
+            fxdoc = server.chart_bars("fx", "EURUSD")
+            self.assertEqual((len(fxdoc["bars"]), fxdoc["bars"][0]["t"]), (12, "2026-12-21T08:00:00Z"))
+            self.assertAlmostEqual(fxdoc["last"], 1.1011)
+            self.assertEqual(server.chart_bars("stock", "TSLA")["last"], 304)
+            for bad in (("fx", "XXXYYY"), ("stock", "<script>"), ("stock", "A" * 20), ("crypto", "BTC")):
+                with self.assertRaises(ValueError):
+                    server.chart_bars(*bad)
+        finally:
+            os.environ.pop("DASH_OFFLINE_CHART", None)
+            server._chart_cache.clear()
+            shutil.rmtree(tmp)
+
+
 class SeparateApp(unittest.TestCase):
     def test_push_goes_only_to_the_matching_app(self):
         import push

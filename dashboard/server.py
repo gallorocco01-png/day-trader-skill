@@ -18,6 +18,7 @@ Tailscale: see dashboard/LEGGIMI.md.
 
 import argparse
 import base64
+import re
 import datetime
 import hmac
 import json
@@ -123,6 +124,45 @@ def build_state(forex=False):
         out["market"]["closes_utc"] = common.iso_z(al.eastern_to_utc(datetime.datetime.strptime(
             out["market"]["date"] + " " + out["market"]["closes"], "%Y-%m-%d %H:%M")))
     return out
+
+
+_chart_cache = {}
+
+
+def chart_bars(src, symbol):
+    """Last 5-minute bars of a stock or a forex pair for the chart (free Yahoo data, cached 15 s)."""
+    if src == "fx":
+        if symbol not in forexsim.YAHOO:
+            raise ValueError("coppia sconosciuta")
+        ysym, rng = forexsim.YAHOO[symbol], "2d"
+    elif src == "stock":
+        if not re.fullmatch(r"[A-Z0-9.\-]{1,12}", symbol):
+            raise ValueError("simbolo non valido")
+        ysym, rng = symbol.replace(".", "-"), "1d"
+    else:
+        raise ValueError("tipo sconosciuto")
+    key = (src, symbol)
+    hit = _chart_cache.get(key)
+    if hit and time.time() - hit[0] < 15:
+        return hit[1]
+    offline = os.environ.get("DASH_OFFLINE_CHART")
+    if offline:
+        with open(os.path.join(offline, symbol + ".json"), encoding="utf-8") as fh:
+            text = fh.read()
+    else:
+        al, text = common.alerts(), None
+        for host in al.YAHOO_HOSTS:
+            code, body = al._get("https://%s/v8/finance/chart/%s?range=%s&interval=5m" % (host, ysym, rng))
+            if code == 200:
+                text = body
+                break
+        if text is None:
+            raise ValueError("prezzi non disponibili adesso")
+    bars = [{"t": common.iso_z(b["t"]), "o": b["o"], "h": b["h"], "l": b["l"], "c": b["c"]}
+            for b in forexsim.parse_bars(text)][-288:]
+    doc = {"symbol": symbol, "bars": bars, "last": bars[-1]["c"] if bars else None}
+    _chart_cache[key] = (time.time(), doc)
+    return doc
 
 
 def forex_state(now):
@@ -286,6 +326,14 @@ class Handler(BaseHTTPRequestHandler):
             if not push.available():
                 return self._send(503, {"error": "sulla VPS manca python3-cryptography"})
             return self._send(200, {"key": push.public_key()})
+        if path == "/api/chart":
+            q = dict(x.partition("=")[::2] for x in self.path.partition("?")[2].split("&") if x)
+            try:
+                return self._send(200, chart_bars(q.get("src", ""), q.get("symbol", "").upper()))
+            except (ValueError, OSError) as e:
+                return self._send(502, {"error": str(e)})
+            except Exception as e:
+                return self._send(502, {"error": "prezzi non disponibili: %s" % e})
         if path == "/api/state":
             try:
                 return self._send(200, build_state(forex="forex=1" in self.path.partition("?")[2]))

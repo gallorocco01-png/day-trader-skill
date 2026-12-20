@@ -62,6 +62,12 @@ main { max-width: 1120px; margin: 0 auto; padding: 20px 20px 80px; }
 .view { display: none; gap: 16px; }
 .view.on { display: grid; }
 .card:empty { display: none; }
+tr[data-chart] { cursor: pointer; } tr[data-chart]:hover td { background: var(--surface2); }
+#chartbox { position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,.45); display: flex; align-items: flex-end; justify-content: center; }
+#chartbox .sheet { background: var(--surface); width: 100%; max-width: 760px; border-radius: 16px 16px 0 0; padding: 16px 16px 22px; box-shadow: var(--shadow); max-height: 92vh; overflow: auto; }
+@media (min-width: 800px) { #chartbox { align-items: center; } #chartbox .sheet { border-radius: 16px; } }
+#chartbox .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12.5px; color: var(--ink2); margin: 8px 0 4px; }
+#chartbox .legend i { display: inline-block; width: 14px; height: 0; border-top: 2px dashed; vertical-align: middle; margin-right: 5px; }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 18px 20px; box-shadow: var(--shadow); min-width: 0; }
 .card h2 { font-size: 13px; font-weight: 600; color: var(--ink2); text-transform: uppercase; letter-spacing: .04em; margin: 0 0 12px; }
 .cols { display: grid; gap: 16px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -400,7 +406,7 @@ function ticketHtml(c) {
       <div><div class="k">Take profit</div><div class="v up">${esc(target)}</div></div>
       <div><div class="k">Rischio massimo</div><div class="v">${usd(p.max_loss)}</div></div>
       <div><div class="k">Chiudi entro</div><div class="v">${esc(p.flat_by || "15:55")} NY</div></div></div>
-    <div class="row"><button data-copy="Compra ${esc(o.qty)} ${esc(o.symbol)} a mercato, stop ${esc(stop)}, target ${esc(target)}">Copia ordine</button>
+    <div class="row"><button data-chart='${chartAttr({src: "stock", symbol: o.symbol, title: o.symbol + " · ordine da confermare", lines: chartLines({stop, target})})}'>📈 Grafico</button><button data-copy="Compra ${esc(o.qty)} ${esc(o.symbol)} a mercato, stop ${esc(stop)}, target ${esc(target)}">Copia ordine</button>
       <input type="text" placeholder="scrivi CONFERMO" data-idx="${c.index}" value="${esc(typed[c.index] || "")}" autocomplete="off">
       <button class="primary" data-confirm="${c.index}">Registra nella simulazione</button></div>
     <div class="note" id="pm${c.index}">Sul conto vero inserisci lo stesso ordine a mano in TraderEvolution.</div></div>`;
@@ -415,7 +421,7 @@ function positionHtml(p) {
       <div class="flag" style="left:${at(p.last_price)}%">${fmt(p.last_price)}</div><div class="mark" style="left:${at(p.last_price)}%"></div>
       <div class="tick l" style="left:0"><span class="down">Stop ${fmt(p.stop)}</span></div><div class="tick" style="left:${at(p.entry)}%">Entrata ${fmt(p.entry)}</div>
       <div class="tick r" style="left:100%"><span class="up">Target ${fmt(p.target)}</span></div></div>
-    <div class="row"><span class="muted small">Si chiude da sola alle ${esc(p.flat_by)} NY se non tocca stop o target.</span><span class="spacer"></span><button data-close="${p.id}">Chiudi ora</button></div></div>`;
+    <div class="row"><span class="muted small">Si chiude da sola alle ${esc(p.flat_by)} NY se non tocca stop o target.</span><span class="spacer"></span><button data-chart='${chartAttr({src: "stock", symbol: p.symbol, title: p.symbol + " · posizione aperta", side: "long", entry: p.entry, lines: chartLines(p)})}'>📈 Grafico</button><button data-close="${p.id}">Chiudi ora</button></div></div>`;
 }
 
 function renderTodo() {
@@ -547,7 +553,7 @@ function renderResults() {
   const tr = $("#trades");
   const how = {target: "🎯 target", stop: "🛑 stop", "fine giornata": "🕓 fine giornata", manuale: "✋ chiusa a mano", limite: "⛔ limite"};
   tr.innerHTML = `<h2>Tutte le operazioni</h2>` + (c.length ? `<div class="scroll"><table><tr><th>Data</th><th>Titolo</th><th class="n">Azioni</th><th class="n">Entrata</th><th class="n">Uscita</th><th>Come è finita</th><th class="n">Risultato</th></tr>
-    ${c.map((t) => `<tr><td>${itDate(t.closed_at)} ${itTime(t.closed_at)}</td><td class="sym">${esc(t.symbol)}</td><td class="n">${t.qty}</td><td class="n">${fmt(t.entry)}</td><td class="n">${fmt(t.exit)}</td>
+    ${c.map((t) => `<tr data-chart='${chartAttr({src: "stock", symbol: t.symbol, title: t.symbol + " · operazione chiusa", side: "long", entry: t.entry, lines: chartLines(t)})}'><td>${itDate(t.closed_at)} ${itTime(t.closed_at)}</td><td class="sym">${esc(t.symbol)}</td><td class="n">${t.qty}</td><td class="n">${fmt(t.entry)}</td><td class="n">${fmt(t.exit)}</td>
       <td>${how[t.reason] || esc(t.reason)}</td><td class="n ${cls(t.pnl)}" style="font-weight:600">${usd(t.pnl, true)}</td></tr>`).join("")}</table></div>` : `<p class="empty">Ancora nessuna operazione.</p>`);
 }
 
@@ -640,6 +646,68 @@ function renderNotif() {
   const t = $("#notif-test"); if (t) t.onclick = async () => { t.disabled = true; try { const r = await post("/api/push/test", {app: FX_APP ? "forex" : "azioni"}); $("#notif-msg").textContent = `Inviata a ${r.sent} dispositiv${r.sent === 1 ? "o" : "i"}.`; } catch (e) { $("#notif-msg").innerHTML = `<span class="err">${esc(e.message)}</span>`; } t.disabled = false; };
 }
 
+/* ------------------------------------------------------------ chart of an operation (5-minute candles, refreshes by itself) */
+const chartAttr = (o) => esc(JSON.stringify(o));
+let CH = null;   // the open chart: {cfg, timer}
+function closeChart() { if (CH) { clearInterval(CH.timer); CH = null; } const b = $("#chartbox"); if (b) b.remove(); }
+async function openChart(cfg) {
+  closeChart();
+  const box = document.createElement("div");
+  box.id = "chartbox";
+  box.innerHTML = `<div class="sheet"><div class="head"><h2 style="margin:0">${esc(cfg.title || cfg.symbol)}</h2><span class="spacer"></span><button id="chart-x">Chiudi</button></div>
+    <div class="legend" id="chart-legend"></div><div class="chart" id="chart-svg" style="height:320px"></div>
+    <div class="note" id="chart-note">Candele da 5 minuti. I prezzi gratuiti sono ritardati di qualche minuto; il grafico si aggiorna ogni 15 secondi.</div></div>`;
+  document.body.appendChild(box);
+  box.onclick = (e) => { if (e.target === box) closeChart(); };
+  $("#chart-x").onclick = closeChart;
+  CH = {cfg, timer: setInterval(() => drawChart(), 15000)};
+  await drawChart();
+}
+async function drawChart() {
+  if (!CH) return;
+  const cfg = CH.cfg, svg = $("#chart-svg");
+  let doc;
+  try {
+    const r = await fetch(`/api/chart?src=${cfg.src}&symbol=${encodeURIComponent(cfg.symbol)}`, {cache: "no-store"});
+    if (r.status === 401) { location.replace("/login"); return; }
+    doc = await r.json();
+    if (!r.ok) throw new Error(doc.error || r.statusText);
+  } catch (e) { if (svg) svg.innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+  if (!CH || !svg) return;
+  const px = (x) => x == null ? "–" : cfg.src === "fx" ? fxPx(x, cfg.symbol) : fmt(x);
+  const bars = doc.bars;
+  if (!bars.length) { svg.innerHTML = `<p class="empty">Nessun prezzo disponibile adesso.</p>`; return; }
+  const lines = (cfg.lines || []).filter((l) => l.price != null);
+  const W = Math.max(280, svg.clientWidth || 600), H = 320, L = 8, R = 64, T = 10, B = 24;
+  const vals = bars.flatMap((b) => [b.h, b.l]).concat(lines.map((l) => l.price));
+  let lo = Math.min(...vals), hi = Math.max(...vals); const pad = (hi - lo) * 0.06 || hi * 0.001; lo -= pad; hi += pad;
+  const n = bars.length, bw = (W - L - R) / n, X = (i) => L + (i + 0.5) * bw, Y = (v) => T + (hi - v) / (hi - lo) * (H - T - B);
+  let g = "";
+  niceTicks(lo, hi, 4).forEach((v) => { if (v > lo && v < hi) g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--grid)"/><text x="${W - R + 4}" y="${Y(v) + 4}" font-size="11" fill="var(--ink3)">${px(v)}</text>`; });
+  bars.forEach((b, i) => {
+    const up = b.c >= b.o, col = up ? "var(--good)" : "var(--critical)";
+    g += `<line x1="${X(i)}" x2="${X(i)}" y1="${Y(b.h)}" y2="${Y(b.l)}" stroke="${col}"/><rect x="${X(i) - Math.max(1, bw * 0.35)}" width="${Math.max(2, bw * 0.7)}" y="${Y(Math.max(b.o, b.c))}" height="${Math.max(1, Math.abs(Y(b.o) - Y(b.c)))}" fill="${col}"/>`;
+  });
+  const every = Math.max(1, Math.round(n / 5));
+  bars.forEach((b, i) => { if (i % every === 0) g += `<text x="${X(i)}" y="${H - 6}" font-size="11" text-anchor="middle" fill="var(--ink3)">${itTime(b.t)}</text>`; });
+  lines.forEach((l) => { g += `<line x1="${L}" x2="${W - R}" y1="${Y(l.price)}" y2="${Y(l.price)}" stroke="${l.color}" stroke-width="1.5" stroke-dasharray="6 4"/><text x="${W - R + 4}" y="${Y(l.price) + 4}" font-size="11" font-weight="600" fill="${l.color}">${esc(l.label)}</text>`; });
+  g += `<line x1="${L}" x2="${W - R}" y1="${Y(doc.last)}" y2="${Y(doc.last)}" stroke="var(--blue)" stroke-width="1" stroke-dasharray="2 3"/><rect x="${W - R}" y="${Y(doc.last) - 9}" width="${R - 2}" height="18" rx="4" fill="var(--blue)"/><text x="${W - R + 5}" y="${Y(doc.last) + 4}" font-size="11" font-weight="600" fill="#fff">${px(doc.last)}</text>`;
+  svg.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="Grafico di ${esc(cfg.symbol)}">${g}</svg>`;
+  let pnl = "";
+  if (cfg.entry != null && cfg.side) { const d = (doc.last - cfg.entry) * (cfg.side === "short" ? -1 : 1); pnl = ` · <b class="${cls(d)}">${d >= 0 ? "+" : "−"}${cfg.src === "fx" ? fmt(Math.abs(d) / (cfg.symbol.endsWith("JPY") ? 0.01 : 0.0001), 1) + " pip" : fmt(Math.abs(d)) + " $ per azione"}</b> dall'entrata`; }
+  $("#chart-legend").innerHTML = `<span>Prezzo adesso <b>${px(doc.last)}</b>${pnl}</span>` +
+    lines.map((l) => `<span><i style="border-color:${l.color}"></i>${esc(l.name)} ${px(l.price)}</span>`).join("");
+}
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeChart(); });
+document.addEventListener("click", (e) => {
+  const el = e.target.closest("[data-chart]");
+  if (!el || (e.target.closest("button") && e.target.closest("button") !== el)) return;
+  try { openChart(JSON.parse(el.dataset.chart)); } catch (err) { /* bad data: ignore */ }
+});
+const CL = {entry: "var(--blue)", stop: "var(--critical)", target: "var(--good)", exit: "var(--warning)"};
+const chartLines = (o) => [["entry", "Entrata", o.entry], ["stop", "Stop", o.stop], ["target", "Target", o.target], ["exit", "Uscita", o.exit]]
+  .filter(([, , v]) => v != null).map(([k, name, v]) => ({price: Number(v), label: name, name, color: CL[k]}));
+
 /* ------------------------------------------------------------ forex (automatic, simulated) */
 const STRAT = {trend: "A · trend", london: "B · apertura Londra", prova: "PROVA · non conta"};
 const fxPx = (x, pair) => x == null ? "–" : Number(x).toFixed(String(pair || "").endsWith("JPY") ? 3 : 5);
@@ -652,7 +720,7 @@ function renderFxOrders() {
   el.innerHTML = `<h2>Ordini da autorizzare</h2>` + list.map((o) => `<div class="ticket" style="margin-bottom:12px">
     <div style="font-size:20px;font-weight:650">${o.side === "long" ? "BUY" : "SELL"} ${fmt(o.lots)} ${esc(o.pair)}</div>
     <div class="muted small">${esc(STRAT[o.strategy] || o.strategy)} · prezzo ${fxPx(o.price, o.pair)} · SL ${fxPx(o.sl, o.pair)} · TP ${fxPx(o.tp, o.pair)} · rischio ${usd(o.risk_usd)} · valido fino alle ${itTime(o.expires)}</div>
-    <div class="row"><button class="primary" data-fx-ok="${o.id}">✅ Autorizza</button><button data-fx-no="${o.id}">Rifiuta</button></div>
+    <div class="row"><button class="primary" data-fx-ok="${o.id}">✅ Autorizza</button><button data-fx-no="${o.id}">Rifiuta</button><button data-chart='${chartAttr({src: "fx", symbol: o.pair, title: o.pair + " · ordine da autorizzare", side: o.side, entry: o.price, lines: chartLines({entry: o.price, stop: o.sl, target: o.tp})})}'>📈 Grafico</button></div>
     <div class="note" id="fxm${o.id}">Si apre al prezzo di quel momento, con lo stesso stop e target al doppio del rischio.</div></div>`).join("");
   const act = async (b, id, yes) => {
     b.disabled = true;
@@ -691,7 +759,7 @@ function renderForex() {
     <div class="note">Come su MT5: ogni segnale diventa un ordine che aspetta il tuo <b>Autorizza</b> (${r.order_valid_min} minuti), poi stop, target e uscite sono automatici. Soldi finti: nessun broker collegato. Rischio ${r.risk_per_trade_pct} % a operazione, massimo ${r.max_open} posizioni insieme, entrate ${esc(r.trade_from)}-${esc(r.trade_to)}, tutto chiuso alle ${esc(r.flat_at)} (ora italiana). Ultimo controllo ${ago(F.checked)}.</div>`;
   $("#fx-toggle").onclick = async (ev) => { ev.target.disabled = true; try { await post("/api/forex/pause", {on: s.enabled}); await refresh(); } catch (e) { ev.target.disabled = false; $("#fx-hero .note").innerHTML = `<span class="err">${esc(e.message)}</span>`; } };
   $("#fx-pos").innerHTML = `<h2>Posizioni aperte</h2>` + (F.positions.length ? `<div class="scroll"><table><tr><th>Coppia</th><th>Lato</th><th class="n">Lotti</th><th class="n">Entrata</th><th class="n">Stop</th><th class="n">Target</th><th class="n">Adesso</th></tr>
-    ${F.positions.map((p) => { const v = F.pnl_open[p.id]; return `<tr><td class="sym">${esc(p.pair)}<div class="muted small">${esc(STRAT[p.strategy] || p.strategy)}</div></td><td>${p.side === "long" ? "compra ↑" : "vende ↓"}</td><td class="n">${p.lots}</td><td class="n">${fxPx(p.entry, p.pair)}</td><td class="n">${fxPx(p.stop, p.pair)}</td><td class="n">${fxPx(p.target, p.pair)}</td><td class="n ${cls(v)}" style="font-weight:600">${usd(v, true)}</td></tr>`; }).join("")}</table></div>`
+    ${F.positions.map((p) => { const v = F.pnl_open[p.id]; return `<tr data-chart='${chartAttr({src: "fx", symbol: p.pair, title: p.pair + " · posizione aperta", side: p.side, entry: p.entry, lines: chartLines(p)})}'><td class="sym">${esc(p.pair)}<div class="muted small">${esc(STRAT[p.strategy] || p.strategy)}</div></td><td>${p.side === "long" ? "compra ↑" : "vende ↓"}</td><td class="n">${p.lots}</td><td class="n">${fxPx(p.entry, p.pair)}</td><td class="n">${fxPx(p.stop, p.pair)}</td><td class="n">${fxPx(p.target, p.pair)}</td><td class="n ${cls(v)}" style="font-weight:600">${usd(v, true)}</td></tr>`; }).join("")}</table></div>`
     : `<p class="empty">Nessuna posizione aperta.</p>`);
   const now = Date.now(), blockMs = r.news_block_min * 60e3;
   $("#fx-news").innerHTML = `<div class="head"><h2>Calendario notizie</h2><span class="muted small">aggiornato ${ago(F.calendar_fetched)}</span></div>
@@ -709,7 +777,7 @@ function renderForex() {
         <td>${st(b)}${b.range_pips != null ? `<div class="muted small">range notte ${fmt(b.range_pips, 0)} pip</div>` : ""}</td></tr>`; }).join("")}</table></div>`;
   const c = F.closed;
   $("#fx-trades").innerHTML = `<h2>Operazioni chiuse</h2>` + (c.length ? `<div class="scroll"><table><tr><th>Data</th><th>Coppia</th><th>Strategia</th><th>Lato</th><th class="n">Entrata</th><th class="n">Uscita</th><th>Come è finita</th><th class="n">Pip</th><th class="n">Risultato</th></tr>
-    ${c.map((t) => `<tr><td>${itDate(t.closed_at)} ${itTime(t.closed_at)}</td><td class="sym">${esc(t.pair)}</td><td>${esc(STRAT[t.strategy] || t.strategy)}</td><td>${t.side === "long" ? "compra" : "vende"}</td><td class="n">${fxPx(t.entry, t.pair)}</td><td class="n">${fxPx(t.exit, t.pair)}</td>
+    ${c.map((t) => `<tr data-chart='${chartAttr({src: "fx", symbol: t.pair, title: t.pair + " · operazione chiusa", side: t.side, entry: t.entry, lines: chartLines(t)})}'><td>${itDate(t.closed_at)} ${itTime(t.closed_at)}</td><td class="sym">${esc(t.pair)}</td><td>${esc(STRAT[t.strategy] || t.strategy)}</td><td>${t.side === "long" ? "compra" : "vende"}</td><td class="n">${fxPx(t.entry, t.pair)}</td><td class="n">${fxPx(t.exit, t.pair)}</td>
       <td>${esc({target: "🎯 target", stop: "🛑 stop", "fine giornata": "🕓 fine giornata", limite: "⛔ limite"}[t.reason] || ("📰 " + t.reason))}</td><td class="n ${cls(t.pips)}">${fmt(t.pips, 1)}</td><td class="n ${cls(t.pnl)}" style="font-weight:600">${usd(t.pnl, true)}</td></tr>`).join("")}</table></div>`
     : `<p class="empty">Ancora nessuna operazione.</p>`);
 }

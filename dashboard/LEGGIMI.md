@@ -147,3 +147,10 @@ I risultati sono un'approssimazione: prezzi medi ritardati, spread e
 commissioni fissi. Per una sfida vera su MT5 (es. FTMO) serve un passaggio
 in più: la libreria Python di MetaTrader 5 funziona solo su Windows, quindi
 non su questa VPS Linux.
+
+## Grafico di un'operazione
+
+In tutte e due le app, toccando una posizione aperta, un ordine da autorizzare
+o un'operazione chiusa (o il pulsante **📈 Grafico**) si apre il grafico a
+candele da 5 minuti con entrata, stop, target e uscita. Si aggiorna ogni 15
+secondi; i prezzi sono quelli gratuiti e ritardati di Yahoo.

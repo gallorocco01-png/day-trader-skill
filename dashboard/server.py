@@ -10,7 +10,8 @@ things it can change are the simulated account (confirm or close a simulated
 position, after you type CONFERMO) and "run this job now". It has no broker
 connection and cannot place a real order.
 
-Listening beyond 127.0.0.1 requires DASH_PASSWORD (HTTP Basic, any user name).
+Listening beyond 127.0.0.1 requires DASH_PASSWORD. The browser logs in on
+/login and keeps a cookie for a year (HTTP Basic still works for scripts).
 Prefer keeping it on 127.0.0.1 and opening it through an SSH tunnel or
 Tailscale: see dashboard/LEGGIMI.md.
 """
@@ -23,6 +24,7 @@ import json
 import os
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -41,6 +43,7 @@ FILES = {
     "propfirm": propsim.RULES_PATH, "propsim": propsim.STATE_PATH,
 }
 _sim_lock = threading.Lock()
+COOKIE = "trader_session"
 # app shell files a browser fetches without the password (no data in them)
 PUBLIC = {"/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
           "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
@@ -147,8 +150,21 @@ class Handler(BaseHTTPRequestHandler):
         if os.environ.get("DASH_LOG"):
             super().log_message(fmt, *args)
 
+    def _token(self):
+        # the login cookie: derived from the password, so changing the password logs every device out
+        return hmac.new(self.password.encode(), b"trader-session-v1", "sha256").hexdigest()
+
+    def _cookie_ok(self):
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == COOKIE and hmac.compare_digest(v.encode(), self._token().encode()):
+                return True
+        return False
+
     def _authed(self):
         if not self.password:
+            return True
+        if self._cookie_ok():
             return True
         h = self.headers.get("Authorization", "")
         if h.startswith("Basic "):
@@ -170,14 +186,32 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def _guard(self):
+    def _guard(self, page=False):
         if self._authed():
             return True
-        self.send_response(401)
-        self.send_header("WWW-Authenticate", 'Basic realm="trader", charset="UTF-8"')
-        self.send_header("Content-Length", "0")
-        self.end_headers()
+        if page:  # a page: go to the login form instead of the browser's password box
+            self.send_response(303)
+            self.send_header("Location", "/login")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        else:
+            self._send(401, {"error": "accesso richiesto", "login": "/login"})
         return False
+
+    def _login(self, body):
+        pw = str(body.get("password", ""))
+        if not self.password or not hmac.compare_digest(pw.encode(), self.password.encode()):
+            time.sleep(1.5)  # slows down guessing
+            return self._send(401, {"error": "Password sbagliata"})
+        data = b'{"ok": true}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        secure = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
+        self.send_header("Set-Cookie", "%s=%s; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax%s" % (
+            COOKIE, self._token(), secure))
+        self.end_headers()
+        self.wfile.write(data)
 
     def do_GET(self):
         path = self.path.split("?")[0]
@@ -185,7 +219,10 @@ class Handler(BaseHTTPRequestHandler):
             name, ctype = PUBLIC[path]
             with open(os.path.join(STATIC, name), "rb") as fh:
                 return self._send(200, fh.read(), ctype)
-        if not self._guard():
+        if path == "/login":
+            with open(os.path.join(STATIC, "login.html"), "rb") as fh:
+                return self._send(200, fh.read(), "text/html; charset=utf-8")
+        if not self._guard(page=path in ("/", "/index.html")):
             return
         if path in ("/", "/index.html"):
             with open(os.path.join(STATIC, "index.html"), "rb") as fh:
@@ -202,8 +239,6 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, {"error": "not found"})
 
     def do_POST(self):
-        if not self._guard():
-            return
         # a custom header a cross-site form cannot set: blocks requests forged by other pages
         if self.headers.get("X-Trader-Dashboard") != "1":
             return self._send(403, {"error": "richiesta non valida"})
@@ -213,6 +248,10 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self._send(400, {"error": "JSON non valido"})
         path = self.path.split("?")[0]
+        if path == "/api/login":
+            return self._login(body)
+        if not self._guard():
+            return
         try:
             if path == "/api/sim/confirm":
                 return self._send(200, {"ok": True, "result": sim_action("confirm", body)})

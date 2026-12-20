@@ -191,6 +191,7 @@ const typed = {};
 
 async function post(url, body) {
   const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json", "X-Trader-Dashboard": "1"}, body: JSON.stringify(body)});
+  if (r.status === 401) { location.replace("/login"); throw new Error("accesso richiesto"); }
   const j = await r.json().catch(() => ({error: "risposta non valida"}));
   if (!r.ok) throw new Error(j.error || r.statusText);
   return j;
@@ -591,7 +592,9 @@ async function enablePush(msgEl) {
   if (!pushSupported) { say(isIOS && !standalone ? "Su iPhone prima aggiungi la webapp alla schermata Home (Condividi → Aggiungi a Home), poi aprila da lì." : "Questo browser non supporta le notifiche.", true); return; }
   try {
     if (await Notification.requestPermission() !== "granted") { say("Permesso negato: riattivalo dalle impostazioni del sito.", true); return; }
-    const r = await fetch("/api/push/key"), j = await r.json();
+    const r = await fetch("/api/push/key");
+    if (r.status === 401) { location.replace("/login"); return; }
+    const j = await r.json();
     if (!r.ok) throw new Error(j.error);
     let sub = await swReg.pushManager.getSubscription();
     if (!sub) sub = await swReg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: b64ToBytes(j.key)});
@@ -631,7 +634,9 @@ function renderAll() {
 
 async function refresh() {
   try {
-    const r = await fetch("/api/state", {cache: "no-store"}), d = await r.json();
+    const r = await fetch("/api/state", {cache: "no-store"});
+    if (r.status === 401) { location.replace("/login"); return; }
+    const d = await r.json();
     if (!r.ok) throw new Error(d.error || r.statusText);
     D = d; renderAll();
   } catch (e) { $("#updated").innerHTML = `<span class="err">non raggiungibile: ${esc(e.message)}</span>`; }

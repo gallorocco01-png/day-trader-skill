@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#111214">
+<title>Trader · Accesso</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<style>
+:root { color-scheme: light dark; --page: #f4f5f7; --surface: #fff; --ink: #191919; --ink2: #666; --border: rgba(11,11,11,.1); --blue: #257de0; --err: #b42324; }
+@media (prefers-color-scheme: dark) { :root { --page: #0b0b0b; --surface: #17181a; --ink: #efefef; --ink2: #9c9c9c; --border: rgba(255,255,255,.1); --blue: #338ced; --err: #f07071; } }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--page); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+form { width: min(360px, 90vw); background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 28px 24px; }
+img { width: 56px; height: 56px; border-radius: 14px; display: block; margin-bottom: 14px; }
+h1 { font-size: 22px; margin: 0 0 4px; } p { color: var(--ink2); margin: 0 0 18px; font-size: 14px; }
+input { width: 100%; box-sizing: border-box; font: inherit; font-size: 17px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--page); color: var(--ink); }
+button { width: 100%; margin-top: 12px; font: inherit; font-weight: 600; padding: 12px; border: 0; border-radius: 10px; background: var(--blue); color: #fff; cursor: pointer; }
+.err { color: var(--err); font-size: 14px; min-height: 20px; margin-top: 10px; }
+</style>
+</head>
+<body>
+<form id="f" autocomplete="on">
+  <img src="/icon-192.png" alt="">
+  <h1>Trader</h1>
+  <p>Inserisci la password. Questo dispositivo resterà collegato per un anno.</p>
+  <input type="text" name="username" value="rocco" autocomplete="username" hidden>
+  <input type="password" id="pw" name="password" placeholder="Password" autocomplete="current-password" autofocus required>
+  <button id="b">Entra</button>
+  <div class="err" id="e"></div>
+</form>
+<script>
+document.getElementById("f").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const b = document.getElementById("b"), e = document.getElementById("e");
+  b.disabled = true; e.textContent = "";
+  try {
+    const r = await fetch("/api/login", {method: "POST", headers: {"Content-Type": "application/json", "X-Trader-Dashboard": "1"},
+      body: JSON.stringify({password: document.getElementById("pw").value})});
+    if (r.ok) { location.replace("/#oggi"); return; }
+    e.textContent = (await r.json().catch(() => ({}))).error || "Accesso non riuscito";
+  } catch (err) { e.textContent = "Server non raggiungibile"; }
+  b.disabled = false;
+});
+</script>
+</body>
+</html>

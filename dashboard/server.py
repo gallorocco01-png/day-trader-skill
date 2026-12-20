@@ -72,7 +72,7 @@ def _mtime(path):
         return None
 
 
-def build_state():
+def build_state(forex=False):
     now = now_utc()
     d = {k: common.read_json(p) for k, p in FILES.items()}
     out = {"now": common.iso_z(now), "market": common.market_status(now),
@@ -102,10 +102,13 @@ def build_state():
                       "pending": propsim.pending_orders(d["orders"], d["risk"], sim, today)}
     else:
         out["sim"] = None
-    out["forex"] = forex_state(now)
-    out["push"] = {"available": push.available(), "devices": len(push.subscriptions())}
+    out["forex"] = forex_state(now) if forex else None
+    out["push"] = {"available": push.available(), "devices": len(
+        [x for x in push.subscriptions() if (x.get("app") == "forex") == forex])}
     out["jobs"] = []
     for j in scheduler.JOBS:
+        if (j["name"] == "forex") != forex:   # each app lists only its own jobs
+            continue
         nxt = scheduler.next_run(j, now)
         out["jobs"].append({"name": j["name"], "label": j["label"], "next_utc": common.iso_z(nxt) if nxt else None,
                             "when": ", ".join(j["at"]) if j.get("at") else
@@ -285,7 +288,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"key": push.public_key()})
         if path == "/api/state":
             try:
-                return self._send(200, build_state())
+                return self._send(200, build_state(forex="forex=1" in self.path.partition("?")[2]))
             except Exception as e:
                 return self._send(500, {"error": str(e)})
         self._send(404, {"error": "not found"})
@@ -320,12 +323,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, "result": forex_pause(bool(body.get("on")))})
             if path == "/api/push/subscribe":
                 try:
-                    n = push.subscribe(body.get("subscription"), body.get("label", ""))
+                    n = push.subscribe(body.get("subscription"), body.get("label", ""), body.get("app", "azioni"))
                 except ValueError as e:
                     return self._send(400, {"error": str(e)})
                 return self._send(200, {"ok": True, "devices": n})
             if path == "/api/push/test":
-                res = push.send("Notifiche attive", "Da ora i segnali arrivano qui.", url="/#oggi", tag="test")
+                fxapp = body.get("app") == "forex"
+                res = push.send("Notifiche attive", "Da ora gli ordini da autorizzare arrivano qui." if fxapp else
+                                "Da ora i segnali arrivano qui.", url="/forex" if fxapp else "/#oggi", tag="test",
+                                app="forex" if fxapp else "azioni")
                 return self._send(200 if res["sent"] else 502, dict(res, error="; ".join(res["errors"]) or None))
             if path == "/api/run":
                 job = next((j for j in scheduler.JOBS if j["name"] == body.get("job")), None)

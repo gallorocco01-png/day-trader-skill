@@ -101,7 +101,7 @@ l'output di ogni lavoro, con il pulsante "Esegui ora".
 
 ## Forex automatico (simulato)
 
-È anche **un'app a parte**: apri `https://trader.zlotly.app/forex` e installala (Aggiungi a schermata Home): ha nome "Forex", icona sua e si apre solo sul forex. Stesso login; le notifiche forex aprono questa pagina. Attiva le notifiche anche dentro l'app Forex.
+È anche **un'app a parte**: apri `https://trader.zlotly.app/forex` e installala (Aggiungi a schermata Home): ha nome "Forex", icona sua e si apre solo sul forex. Stesso login, ma **le due app sono del tutto separate**: nella dashboard delle azioni non c'è niente di forex (né scheda né lavoro), e le notifiche forex arrivano solo all'app Forex. Attiva le notifiche dentro ciascuna app. In tutte e due si aggiorna tirando giù la pagina.
 
 Nella scheda **Forex** gira una seconda prova, separata da quella sulle
 azioni: un conto finto da 10.000 $ con regole tipo FTMO (obiettivo +10 %,

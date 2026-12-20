@@ -604,7 +604,7 @@ async function initPush() {
 }
 async function sendSub(sub, quiet) {
   const label = (isIOS ? "iPhone" : /Android/.test(navigator.userAgent) ? "Android" : "PC") + " · " + new Date().toLocaleDateString("it-IT");
-  try { await post("/api/push/subscribe", {subscription: sub.toJSON(), label}); } catch (e) { if (!quiet) throw e; }
+  try { await post("/api/push/subscribe", {subscription: sub.toJSON(), label, app: FX_APP ? "forex" : "azioni"}); } catch (e) { if (!quiet) throw e; }
 }
 function b64ToBytes(s) { const p = "=".repeat((4 - s.length % 4) % 4), b = atob((s + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(b, (c) => c.charCodeAt(0)); }
 async function enablePush(msgEl) {
@@ -620,7 +620,7 @@ async function enablePush(msgEl) {
     if (!sub) sub = await swReg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: b64ToBytes(j.key)});
     await sendSub(sub);
     subscribed = true; say("Notifiche attive su questo dispositivo ✓");
-    await post("/api/push/test", {}).catch(() => {});
+    await post("/api/push/test", {app: FX_APP ? "forex" : "azioni"}).catch(() => {});
     refresh();
   } catch (e) { say("Non riuscito: " + esc(e.message), true); }
 }
@@ -637,13 +637,14 @@ function renderNotif() {
       <div class="note" id="notif-msg">${!p.available ? `<span class="err">Sulla VPS manca il pacchetto python3-cryptography: rilancia l'installazione.</span>` : isIOS && !standalone ? "Su iPhone: Condividi → Aggiungi alla schermata Home, poi apri Trader dall'icona e attiva qui." : "Per averla come app: nel browser, menu → Installa app / Aggiungi a schermata Home."}</div>
     </div></div>`;
   const on = $("#notif-on"); if (on) on.onclick = () => enablePush($("#notif-msg"));
-  const t = $("#notif-test"); if (t) t.onclick = async () => { t.disabled = true; try { const r = await post("/api/push/test", {}); $("#notif-msg").textContent = `Inviata a ${r.sent} dispositiv${r.sent === 1 ? "o" : "i"}.`; } catch (e) { $("#notif-msg").innerHTML = `<span class="err">${esc(e.message)}</span>`; } t.disabled = false; };
+  const t = $("#notif-test"); if (t) t.onclick = async () => { t.disabled = true; try { const r = await post("/api/push/test", {app: FX_APP ? "forex" : "azioni"}); $("#notif-msg").textContent = `Inviata a ${r.sent} dispositiv${r.sent === 1 ? "o" : "i"}.`; } catch (e) { $("#notif-msg").innerHTML = `<span class="err">${esc(e.message)}</span>`; } t.disabled = false; };
 }
 
 /* ------------------------------------------------------------ forex (automatic, simulated) */
 const STRAT = {trend: "A · trend", london: "B · apertura Londra", prova: "PROVA · non conta"};
 const fxPx = (x, pair) => x == null ? "–" : Number(x).toFixed(String(pair || "").endsWith("JPY") ? 3 : 5);
 function renderFxOrders() {
+  if (!FX_APP) return;
   const F = D.forex, el = $("#fx-orders"), list = (F && F.pending) || [];
   el.hidden = !list.length;
   if (!list.length) { el.innerHTML = ""; return; }
@@ -663,6 +664,7 @@ function renderFxOrders() {
 }
 
 function renderForex() {
+  if (!FX_APP) return;
   const F = D.forex, h = $("#fx-hero");
   const nPend = F ? (F.pending || []).length : 0;
   const bdg = $("#b-fx"); bdg.hidden = !nPend; bdg.textContent = nPend;
@@ -727,7 +729,7 @@ function renderAll() {
 
 async function refresh() {
   try {
-    const r = await fetch("/api/state", {cache: "no-store"});
+    const r = await fetch("/api/state" + (FX_APP ? "?forex=1" : ""), {cache: "no-store"});
     if (r.status === 401) { location.replace("/login"); return; }
     const d = await r.json();
     if (!r.ok) throw new Error(d.error || r.statusText);
@@ -744,7 +746,35 @@ function showTab() {
 if (FX_APP) {   // the Forex app: only the Forex page, no stock tabs
   document.querySelector(".brand").textContent = "Forex";
   $("#tabs").style.display = "none";
+} else {        // the stock app: nothing about Forex, the two apps are completely separate
+  document.querySelector('a[data-tab="forex"]').remove();
+  $("#v-forex").remove();
 }
+
+/* pull down to refresh (a home-screen app has no browser reload button) */
+(() => {
+  const ind = document.createElement("div");
+  ind.style.cssText = "position:fixed;left:0;right:0;top:0;z-index:50;text-align:center;padding:10px;font-size:13px;color:var(--ink2);background:var(--surface2);transform:translateY(-100%);transition:transform .2s;pointer-events:none";
+  document.body.appendChild(ind);
+  let y0 = null, dy = 0, loading = false;
+  const hide = () => { ind.style.transform = "translateY(-100%)"; };
+  window.addEventListener("touchstart", (e) => { y0 = window.scrollY <= 0 && e.touches.length === 1 ? e.touches[0].clientY : null; dy = 0; }, {passive: true});
+  window.addEventListener("touchmove", (e) => {
+    if (y0 === null || loading) return;
+    dy = e.touches[0].clientY - y0;
+    if (dy > 10 && window.scrollY <= 0) { ind.textContent = dy > 80 ? "Rilascia per aggiornare" : "Tira giù per aggiornare"; ind.style.transform = "translateY(0)"; }
+    else if (dy <= 10) hide();
+  }, {passive: true});
+  window.addEventListener("touchend", async () => {
+    if (y0 === null || loading) return;
+    const go = dy > 80; y0 = null;
+    if (!go) { hide(); return; }
+    loading = true; ind.textContent = "Aggiorno…";
+    try { await refresh(); ind.textContent = "Aggiornato ✓"; } catch (e) { ind.textContent = "Non riuscito"; }
+    setTimeout(() => { hide(); loading = false; }, 700);
+  });
+  window.addEventListener("touchcancel", () => { y0 = null; hide(); });
+})();
 window.addEventListener("hashchange", showTab);
 showTab(); refresh(); initPush();
 setInterval(() => { if (!busy) refresh(); }, 15000);

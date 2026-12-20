@@ -241,9 +241,24 @@ class Server(unittest.TestCase):
         c.request("GET", "/api/state", headers={"Cookie": cookie})
         r = c.getresponse(); r.read()
         self.assertEqual(r.status, 200)
+        c.request("POST", "/api/login", body='{"password": " pw "}', headers={"X-Trader-Dashboard": "1"})
+        r = c.getresponse(); r.read()
+        self.assertEqual(r.status, 200)  # a stray space from the phone keyboard is ignored
         c.request("GET", "/api/state", headers={"Cookie": "trader_session=forged"})
         r = c.getresponse(); r.read()
         self.assertEqual(r.status, 401)
+
+    def test_too_many_wrong_passwords_lock_the_address(self):
+        import server
+        server._fails["203.0.113.9"] = (server.MAX_FAILS, __import__("time").time())
+        try:
+            r = urllib.request.Request(self.base + "/api/login", data=b'{"password": "pw"}',
+                                       headers={"X-Trader-Dashboard": "1", "X-Forwarded-For": "203.0.113.9"})
+            with self.assertRaises(urllib.error.HTTPError) as cm:
+                urllib.request.urlopen(r)
+            self.assertEqual(cm.exception.code, 429)
+        finally:
+            server._fails.clear()
 
     def test_state_and_simulated_confirm(self):
         code, st = self.req("/api/state")

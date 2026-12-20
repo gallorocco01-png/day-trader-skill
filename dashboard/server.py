@@ -44,6 +44,9 @@ FILES = {
 }
 _sim_lock = threading.Lock()
 COOKIE = "trader_session"
+_login_lock = threading.Lock()   # one attempt at a time: the pause can't be dodged in parallel
+_fails = {}                      # client address -> (failures, first failure time)
+MAX_FAILS, LOCK_SECONDS = 10, 900
 # app shell files a browser fetches without the password (no data in them)
 PUBLIC = {"/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
           "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
@@ -198,11 +201,25 @@ class Handler(BaseHTTPRequestHandler):
             self._send(401, {"error": "accesso richiesto", "login": "/login"})
         return False
 
+    def _client(self):
+        fwd = self.headers.get("X-Forwarded-For", "")
+        return fwd.split(",")[-1].strip() if fwd else self.client_address[0]
+
     def _login(self, body):
-        pw = str(body.get("password", ""))
-        if not self.password or not hmac.compare_digest(pw.encode(), self.password.encode()):
-            time.sleep(1.5)  # slows down guessing
-            return self._send(401, {"error": "Password sbagliata"})
+        pw = str(body.get("password", "")).strip()
+        who, now = self._client(), time.time()
+        with _login_lock:
+            n, first = _fails.get(who, (0, now))
+            if now - first > LOCK_SECONDS:
+                n, first = 0, now
+            if n >= MAX_FAILS:
+                return self._send(429, {"error": "Troppi tentativi: riprova tra 15 minuti"})
+            ok = bool(self.password) and hmac.compare_digest(pw.encode(), self.password.encode())
+            if not ok:
+                _fails[who] = (n + 1, first)
+                time.sleep(1.5)  # slows down guessing; the lock makes it apply to every attempt
+                return self._send(401, {"error": "Password sbagliata"})
+            _fails.pop(who, None)
         data = b'{"ok": true}'
         self.send_response(200)
         self.send_header("Content-Type", "application/json")

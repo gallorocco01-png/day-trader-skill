@@ -28,17 +28,19 @@ button { width: 100%; margin-top: 12px; font: inherit; font-weight: 600; padding
   <p>Inserisci la password. Questo dispositivo resterà collegato per un anno.</p>
   <input type="text" name="username" value="rocco" autocomplete="username" hidden>
   <input type="password" id="pw" name="password" placeholder="Password" autocomplete="current-password" autofocus required>
+  <label style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:14px;color:var(--ink2)"><input type="checkbox" id="show" style="width:auto"> Mostra password</label>
   <button id="b">Entra</button>
   <div class="err" id="e"></div>
 </form>
 <script>
+document.getElementById("show").addEventListener("change", (e) => { document.getElementById("pw").type = e.target.checked ? "text" : "password"; });
 document.getElementById("f").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const b = document.getElementById("b"), e = document.getElementById("e");
   b.disabled = true; e.textContent = "";
   try {
     const r = await fetch("/api/login", {method: "POST", headers: {"Content-Type": "application/json", "X-Trader-Dashboard": "1"},
-      body: JSON.stringify({password: document.getElementById("pw").value})});
+      body: JSON.stringify({password: document.getElementById("pw").value.trim()})});
     if (r.ok) { location.replace("/#oggi"); return; }
     e.textContent = (await r.json().catch(() => ({}))).error || "Accesso non riuscito";
   } catch (err) { e.textContent = "Server non raggiungibile"; }

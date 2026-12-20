@@ -207,6 +207,46 @@ class Authorize(unittest.TestCase):
         self.assertEqual(st["signals"]["EURUSD"]["london"]["status"], "non usata questa settimana")
 
 
+class PracticeTrade(unittest.TestCase):
+    """A practice order works at any hour the forex market is open and never counts in the results."""
+
+    def setUp(self):
+        self.tmp, self.cwd = tempfile.mkdtemp(), os.getcwd()
+        os.chdir(self.tmp)
+        self.data = os.path.join(self.tmp, "data")
+        os.makedirs(self.data)
+        self.t0 = UTC(2026, 12, 20, 23, 20)        # Sunday 00:20 Rome... Monday: forex open, entries closed
+        for p in fx.DEFAULT_RULES["pairs"]:
+            with open(os.path.join(self.data, p + ".json"), "w") as fh:
+                fh.write(yahoo_json(bars(UTC(2026, 12, 20, 18, 0), 70, lambda i: 1.1700 + 0.00001 * i)))
+
+    def tearDown(self):
+        os.chdir(self.cwd)
+        shutil.rmtree(self.tmp)
+
+    def test_practice_order_authorize_autoclose_and_not_counted(self):
+        o = fx.make_test_order(self.t0, self.data, notify=False)
+        self.assertEqual((o["strategy"], o["test"], o["risk_usd"]), ("prova", True, 10.0))
+        pos = fx.authorize(o["id"], True, self.t0 + datetime.timedelta(minutes=1), self.data)["result"]
+        self.assertTrue(pos["test"])
+        st = fx.load_state(fx.load_rules(), self.t0)
+        self.assertEqual(st["days"].get("2026-12-21", {}).get("trades", 0), 0)
+        later = self.t0 + datetime.timedelta(minutes=6)       # a tick after 3 minutes closes it
+        doc = fx.run_tick(later, self.data)
+        self.assertEqual([c["reason"] for c in doc["result"]["closed"]], ["prova finita"])
+        st = fx.load_state(fx.load_rules(), later)
+        self.assertEqual((st["balance"], st["closed"], st["positions"], len(st["tests"])), (10000.0, [], [], 1))
+        self.assertEqual(doc["summary"]["trades"], 0)
+        self.assertEqual(doc["summary"]["profit"], 0.0)
+
+    def test_closed_market_and_double_test_refused(self):
+        with self.assertRaises(fx.FxError):
+            fx.make_test_order(UTC(2026, 12, 26, 12), self.data, notify=False)    # Saturday
+        fx.make_test_order(self.t0, self.data, notify=False)
+        with self.assertRaises(fx.FxError):
+            fx.make_test_order(self.t0, self.data, notify=False)
+
+
 class SeparateApp(unittest.TestCase):
     def test_forex_app_files_are_served_and_notifications_open_it(self):
         import server

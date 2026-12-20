@@ -133,7 +133,7 @@ italiana), `dashboard/forexsim.py`:
 - rischio 0,5 % a operazione, massimo 2 posizioni e 4 operazioni al giorno,
   stop per la giornata a −2,5 %, tutto chiuso alle 21:30.
 
-Da riga di comando: `forexsim.py approve --id 3` / `reject --id 3`.
+Da riga di comando: `forexsim.py approve --id 3` / `reject --id 3`. `forexsim.py test` crea un ordine di prova (BUY EURUSD, rischio 10 $) che si autorizza come uno vero, anche fuori orario purché il forex sia aperto; si chiude da solo dopo 3 minuti e non conta mai nei risultati.
 
 Le regole sono in `/var/lib/trader/trader/forex.json` (si crea da solo al
 primo giro). Pausa e ripresa con il pulsante nella scheda Forex. Per

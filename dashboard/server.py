@@ -195,7 +195,7 @@ def forex_state(now):
            if e["impact"] in ("High", "Medium") and e["utc"] >= common.iso_z(soon)][:40]
     return {"summary": forexsim.summary(st, rules, last), "rules": rules, "positions": st["positions"],
             "pending": [o for o in st.get("pending", []) if o["expires"] > common.iso_z(now)],
-            "orders_log": st.get("orders_log", [])[-20:][::-1], "active": forexsim.active_strategies(rules, now),
+            "diary": forexsim.diary(st, rules), "orders_log": st.get("orders_log", [])[-20:][::-1], "active": forexsim.active_strategies(rules, now),
             "closed": sorted(st["closed"][-80:] + st.get("tests", []), key=lambda t: t["closed_at"])[::-1], "curve": st["curve"][-500:], "events": st["events"][-30:][::-1],
             "signals": st.get("signals", {}), "days": st.get("days", {}), "checked": st.get("checked"),
             "open": forexsim.fx_open(now), "calendar": cal,

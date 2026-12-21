@@ -589,6 +589,37 @@ def _log_order(state, o, now, outcome):
     state["pending"] = [p for p in state.get("pending", []) if p["id"] != o["id"]]
 
 
+def whatif(o, bars, rules, now):
+    """What an order that was not taken would have done: the same entry, stop and 2R target, walked over the real
+    bars. Stop first when one bar touches both. None while there is nothing to say yet."""
+    long_ = o["side"] == "long"
+    sp = spread(o["pair"], rules)
+    entry = o["price"] + sp if long_ else o["price"] - sp
+    units = o["lots"] * 100000
+    t0 = datetime.datetime.strptime(o["created"], "%Y-%m-%dT%H:%M:%SZ")
+    result, price = None, None
+    for b in bars:
+        if b["t"] < t0:
+            continue
+        hit_stop = b["l"] <= o["sl"] if long_ else b["h"] >= o["sl"]
+        hit_tgt = b["h"] >= o["tp"] if long_ else b["l"] <= o["tp"]
+        if hit_stop:
+            result, price = "stop", o["sl"]
+        elif hit_tgt:
+            result, price = "target", o["tp"]
+        elif must_be_flat(b["t"] + datetime.timedelta(minutes=5), rules):
+            result, price = "fine giornata", b["c"]
+        if result:
+            break
+    if result is None:
+        last = bars[-1]["c"] if bars and bars[-1]["t"] >= t0 else None
+        if last is None:
+            return None
+        result, price = "ancora aperta", last
+    pnl = pnl_usd(o["pair"], o["side"], units, entry, price) - rules["commission_per_lot"] * units / 100000
+    return {"result": result, "pnl": _r2(pnl)}
+
+
 def expire_orders(state, now):
     gone = [o for o in state.get("pending", []) if o["expires"] <= common.iso_z(now)]
     for o in gone:

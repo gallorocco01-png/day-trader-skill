@@ -238,7 +238,7 @@ def forex_state(now):
            if e["impact"] in ("High", "Medium") and e["utc"] >= common.iso_z(soon)][:40]
     return {"summary": forexsim.summary(st, rules, last), "rules": rules, "positions": st["positions"],
             "pending": [o for o in st.get("pending", []) if o["expires"] > common.iso_z(now)],
-            "diary": forexsim.diary(st, rules), "orders_log": st.get("orders_log", [])[-20:][::-1], "active": forexsim.active_strategies(rules, now),
+            "diary": forexsim.diary(st, rules), "orders_log": st.get("orders_log", [])[-20:][::-1], "missed": forex_missed(st, rules, now), "active": forexsim.active_strategies(rules, now),
             "closed": sorted(st["closed"][-80:] + st.get("tests", []), key=lambda t: t["closed_at"])[::-1], "curve": st["curve"][-500:], "events": st["events"][-30:][::-1],
             "signals": st.get("signals", {}), "days": st.get("days", {}), "checked": st.get("checked"),
             "open": forexsim.fx_open(now), "calendar": cal,
@@ -246,6 +246,29 @@ def forex_state(now):
             "calendar_fetched": (st.get("calendar") or {}).get("fetched"),
             "pnl_open": {p["id"]: round(forexsim.pnl_usd(p["pair"], p["side"], p["units"], p["entry"], last[p["pair"]]), 2)
                          for p in st["positions"] if p["pair"] in last}}
+
+
+_missed_cache = {"t": 0, "doc": None}
+
+
+def forex_missed(st, rules, now):
+    """The proposals Rocco did not take (expired, refused, not executed) and what each would have done."""
+    if _missed_cache["doc"] is not None and time.time() - _missed_cache["t"] < 60:
+        return _missed_cache["doc"]
+    rows = [o for o in st.get("orders_log", []) if not o.get("test") and o.get("outcome") != "autorizzato"][-15:][::-1]
+    bars, out = {}, []
+    for o in rows:
+        try:
+            if o["pair"] not in bars:
+                bars[o["pair"]] = forexsim.fetch_bars(o["pair"], os.environ.get("DASH_OFFLINE_FX"))
+            w = forexsim.whatif(o, bars[o["pair"]], rules, now)
+        except Exception:  # prices not available right now: the row simply has no verdict
+            w = None
+        out.append({"id": o["id"], "pair": o["pair"], "side": o["side"], "strategy": o["strategy"], "created": o["created"],
+                    "outcome": o["outcome"], "sl": o["sl"], "tp": o["tp"], "lots": o["lots"], "risk_usd": o["risk_usd"],
+                    "whatif": w})
+    _missed_cache.update(t=time.time(), doc=out)
+    return out
 
 
 def forex_pause(on):

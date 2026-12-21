@@ -8,6 +8,7 @@ Needs the `cryptography` package (Debian/Ubuntu: apt install python3-cryptograph
 """
 
 import base64
+import datetime
 import json
 import os
 import struct
@@ -116,7 +117,7 @@ def subscribe(sub, label="", app="azioni"):
     return len(subs)
 
 
-def send(title, body, url="/", tag=None, urgent=False, app="azioni"):
+def send(title, body, url="/", tag=None, urgent=False, app="azioni", ttl=3600):
     """Push to the devices of one app: the stock dashboard ("azioni", also for subscriptions saved before the
     split) or the separate Forex app ("forex"). Drops subscriptions the push service says are gone."""
     if not available():
@@ -131,7 +132,7 @@ def send(title, body, url="/", tag=None, urgent=False, app="azioni"):
         try:
             data = encrypt(s["keys"], payload)
             req = urllib.request.Request(s["endpoint"], data=data, method="POST", headers={
-                "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", "TTL": "3600",
+                "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", "TTL": str(int(ttl)),
                 "Urgency": "high" if urgent else "normal", "Authorization": _vapid_header(s["endpoint"])})
             urllib.request.urlopen(req, timeout=15).read()
             sent += 1
@@ -146,4 +147,19 @@ def send(title, body, url="/", tag=None, urgent=False, app="azioni"):
             keep.append(s)
     if len(keep) != len(subscriptions()):
         common.write_json(SUBS_PATH, {"subs": keep})
+    _log(title, app, sent, errors)
     return {"sent": sent, "errors": errors}
+
+
+LOG_PATH = "trader/state/pushlog.json"
+
+
+def _log(title, app, sent, errors):
+    """Every notification is written down (when, which app, how many devices accepted it): a missing one can be traced."""
+    try:
+        rows = (common.read_json(LOG_PATH, {"log": []}) or {"log": []}).get("log", [])
+        rows.append({"at": common.iso_z(datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)),
+                     "title": title[:80], "app": app, "sent": sent, "errors": errors[:3]})
+        common.write_json(LOG_PATH, {"log": rows[-100:]})
+    except Exception:  # the log must never stop a notification
+        pass

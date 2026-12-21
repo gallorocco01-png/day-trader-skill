@@ -181,6 +181,7 @@ pre { white-space: pre-wrap; font-size: 11.5px; color: var(--ink2); margin: 4px 
     <div class="cols2"><div class="card" id="fx-pos"></div><div class="card" id="fx-news"></div></div>
     <div class="card" id="fx-sig"></div>
     <div class="card" id="fx-trades"></div>
+    <div class="card" id="fx-missed"></div>
     <div class="card" id="fx-diary"></div>
   </div>
   <div class="view" id="v-notizie">
@@ -778,6 +779,14 @@ function renderForex() {
       return `<tr><td class="sym">${esc(p)}</td><td class="n lp" data-lp="${esc(p)}">${fxPx(g.price, p)}</td>
         <td>${st(a)}${a.trend ? `<div class="muted small">tendenza ${esc(a.trend)}${a.atr_pips != null ? " · movimento medio " + fmt(a.atr_pips, 1) + " pip" : ""}</div>` : ""}</td>
         <td>${st(b)}${b.range_pips != null ? `<div class="muted small">range notte ${fmt(b.range_pips, 0)} pip</div>` : ""}</td></tr>`; }).join("")}</table></div>`;
+  const ms = F.missed || [], mtot = ms.reduce((a, m) => a + (m.whatif ? m.whatif.pnl : 0), 0);
+  const WI = {target: "🎯 sarebbe andata a target", stop: "🛑 sarebbe andata a stop", "fine giornata": "🕓 chiusa a fine giornata", "ancora aperta": "⏳ sarebbe ancora aperta"};
+  $("#fx-missed").innerHTML = `<h2>Proposte che non hai preso</h2>` + (ms.length ? `
+    <p class="muted small" style="margin-top:0">Cosa sarebbe successo se le avessi autorizzate (stesso stop, target e lotti). Totale: <b class="${cls(mtot)}">${usd(mtot, true)}</b></p>
+    <div class="scroll"><table><tr><th>Quando</th><th>Coppia</th><th>Lato</th><th>Perché non presa</th><th>Cosa sarebbe successo</th><th class="n">Risultato</th></tr>
+    ${ms.map((m) => `<tr><td>${itDate(m.created)} ${itTime(m.created)}</td><td class="sym">${esc(m.pair)}</td><td>${m.side === "long" ? "compra" : "vende"}</td><td>${esc(m.outcome)}</td><td>${m.whatif ? WI[m.whatif.result] || esc(m.whatif.result) : "–"}</td><td class="n ${m.whatif ? cls(m.whatif.pnl) : ""}" style="font-weight:600">${m.whatif ? usd(m.whatif.pnl, true) : "–"}</td></tr>`).join("")}</table></div>
+    <div class="note">Indicativo: con massimo ${r.max_open} posizioni insieme e ${r.max_trades_per_day} operazioni al giorno non potevi prenderle tutte. Non conta nel conto né nel diario.</div>`
+    : `<p class="empty">Nessuna proposta saltata finora.</p>`);
   const dy = F.diary, drow = (k, v) => `<tr><td>${esc(STRAT[k] || k)}</td><td class="n">${v.trades}</td><td class="n">${v.win_rate == null ? "–" : v.win_rate + " %"}</td><td class="n ${cls(v.pnl)}" style="font-weight:600">${usd(v.pnl, true)}</td></tr>`;
   const dtab = (title, o) => Object.keys(o).length ? `<h3 style="font-size:13px;margin:14px 0 4px">${title}</h3><table><tr><th></th><th class="n">Operazioni</th><th class="n">In guadagno</th><th class="n">Risultato</th></tr>${Object.entries(o).map(([k, v]) => drow(k, v)).join("")}</table>` : "";
   $("#fx-diary").innerHTML = `<h2>Diario: cosa stiamo imparando</h2>` + (dy.trades ? `

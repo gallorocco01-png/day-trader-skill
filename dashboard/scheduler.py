@@ -132,10 +132,10 @@ def next_run(job, now_utc, days=10):
 
 # ---------------------------------------------------------------- feeds
 
-def notify(title, body, url="/", tag=None, urgent=False, app="azioni"):
+def notify(title, body, url="/", tag=None, urgent=False, app="azioni", ttl=3600):
     """A push notification to every device where that app (stocks or Forex) is installed."""
     try:
-        res = push.send(title, body, url=url, tag=tag, urgent=urgent, app=app)
+        res = push.send(title, body, url=url, tag=tag, urgent=urgent, app=app, ttl=ttl)
         if res["errors"]:
             print("push: %s" % "; ".join(res["errors"]), file=sys.stderr)
     except Exception as e:  # a notification must never stop the scheduler
@@ -148,6 +148,28 @@ def _run(cmd, timeout=300):
         return p.returncode, (p.stdout or "") + (p.stderr or "")
     except (subprocess.TimeoutExpired, OSError) as e:
         return -1, str(e)
+
+
+def _fx_reminders():
+    """An order still waiting at half of its validity gets a second notification (once)."""
+    import forexsim  # noqa: E402
+    st = common.read_json(forexsim.STATE_PATH) or {}
+    now = common.iso_z(datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None))
+    for o in st.get("pending", []):
+        t0 = datetime.datetime.strptime(o["created"], "%Y-%m-%dT%H:%M:%SZ")
+        t1 = datetime.datetime.strptime(o["expires"], "%Y-%m-%dT%H:%M:%SZ")
+        if now < common.iso_z(t0 + (t1 - t0) / 2) or now >= o["expires"]:
+            continue
+        with _lock:
+            cur = common.read_json(STATE, {"jobs": {}}) or {"jobs": {}}
+            seen = cur.setdefault("fx_reminded", [])
+            if o["id"] in seen:
+                continue
+            seen.append(o["id"])
+            cur["fx_reminded"] = seen[-50:]
+            common.write_json(STATE, cur)
+        notify("Ricordo: ordine in attesa %s" % o["pair"], "Scade alle %s: apri Forex e premi Autorizza o Rifiuta." % _rome_hm(o["expires"]),
+               url="/forex", tag="fx-remind-%s" % o["id"], urgent=True, app="forex", ttl=300)
 
 
 def autopilot(symbol, now):
@@ -259,7 +281,8 @@ def handle(kind, out, now):
             notify("MT5 · Autorizza %s" % o["ticket"].split(" · ")[0],
                    "SL %s · TP %s · rischio %s $. Valido fino alle %s: apri Forex e premi Autorizza." % (
                        o["sl"], o["tp"], o["risk_usd"], _rome_hm(o["expires"])),
-                   url="/forex", tag="fx-order-%s" % o["id"], urgent=True, app="forex")
+                   url="/forex", tag="fx-order-%s" % o["id"], urgent=True, app="forex", ttl=600)
+        _fx_reminders()
         for p in res.get("opened", []):
             notify("Forex: %s %s %s" % ("compra" if p["side"] == "long" else "vende", p["pair"], p["lots"]),
                    "Simulazione (%s): entrata %s, stop %s, target %s." % (

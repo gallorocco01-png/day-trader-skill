@@ -735,6 +735,12 @@ function renderFxOrders() {
   el.querySelectorAll("[data-fx-no]").forEach((b) => b.onclick = () => act(b, +b.dataset.fxNo, false));
 }
 
+function since(iso) {
+  const m = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 60000)), h = Math.floor(m / 60);
+  return "da " + (h ? h + " h " + (m % 60) + " min" : m + " min");
+}
+setInterval(() => document.querySelectorAll("[data-since]").forEach((e) => e.textContent = since(e.dataset.since)), 30000);
+
 function renderForex() {
   if (!FX_APP) return;
   const F = D.forex, h = $("#fx-hero");
@@ -762,8 +768,8 @@ function renderForex() {
     </div>
     <div class="note">Come su MT5: ogni segnale diventa un ordine che aspetta il tuo <b>Autorizza</b> (${r.order_valid_min} minuti), poi stop, target e uscite sono automatici. Soldi finti: nessun broker collegato. Rischio ${r.risk_per_trade_pct} % a operazione, massimo ${r.max_open} posizioni insieme, entrate ${esc(r.trade_from)}-${esc(r.trade_to)}, tutto chiuso alle ${esc(r.flat_at)} (ora italiana). Ultimo controllo ${ago(F.checked)}.</div>`;
   $("#fx-toggle").onclick = async (ev) => { ev.target.disabled = true; try { await post("/api/forex/pause", {on: s.enabled}); await refresh(); } catch (e) { ev.target.disabled = false; $("#fx-hero .note").innerHTML = `<span class="err">${esc(e.message)}</span>`; } };
-  $("#fx-pos").innerHTML = `<h2>Posizioni aperte</h2>` + (F.positions.length ? `<div class="scroll"><table><tr><th>Coppia</th><th>Lato</th><th class="n">Lotti</th><th class="n">Entrata</th><th class="n">Stop</th><th class="n">Target</th><th class="n">Adesso</th></tr>
-    ${F.positions.map((p) => { const v = F.pnl_open[p.id]; return `<tr data-chart='${chartAttr({src: "fx", symbol: p.pair, title: p.pair + " · posizione aperta", side: p.side, entry: p.entry, lines: chartLines(p)})}'><td class="sym">${esc(p.pair)}<div class="muted small">${esc(STRAT[p.strategy] || p.strategy)}</div></td><td>${p.side === "long" ? "compra ↑" : "vende ↓"}</td><td class="n">${p.lots}</td><td class="n">${fxPx(p.entry, p.pair)}</td><td class="n">${fxPx(p.stop, p.pair)}</td><td class="n">${fxPx(p.target, p.pair)}</td><td class="n ${cls(v)}" data-lpnl="${p.id}" style="font-weight:600">${usd(v, true)}</td></tr>`; }).join("")}</table></div>`
+  $("#fx-pos").innerHTML = `<h2>Posizioni aperte</h2>` + (F.positions.length ? `<div class="scroll"><table><tr><th>Coppia</th><th>Lato</th><th>Aperta</th><th class="n">Lotti</th><th class="n">Entrata</th><th class="n">Stop</th><th class="n">Target</th><th class="n">Adesso</th></tr>
+    ${F.positions.map((p) => { const v = F.pnl_open[p.id]; return `<tr data-chart='${chartAttr({src: "fx", symbol: p.pair, title: p.pair + " · posizione aperta", side: p.side, entry: p.entry, lines: chartLines(p)})}'><td class="sym">${esc(p.pair)}<div class="muted small">${esc(STRAT[p.strategy] || p.strategy)}</div></td><td>${p.side === "long" ? "compra ↑" : "vende ↓"}</td><td>${itTime(p.opened_at)}<div class="muted small" data-since="${esc(p.opened_at)}">${since(p.opened_at)}</div></td><td class="n">${p.lots}</td><td class="n">${fxPx(p.entry, p.pair)}</td><td class="n">${fxPx(p.stop, p.pair)}</td><td class="n">${fxPx(p.target, p.pair)}</td><td class="n ${cls(v)}" data-lpnl="${p.id}" style="font-weight:600">${usd(v, true)}</td></tr>`; }).join("")}</table></div>`
     : `<p class="empty">Nessuna posizione aperta.</p>`);
   const now = Date.now(), blockMs = r.news_block_min * 60e3;
   $("#fx-news").innerHTML = `<div class="head"><h2>Calendario notizie</h2><span class="muted small">aggiornato ${ago(F.calendar_fetched)}</span></div>

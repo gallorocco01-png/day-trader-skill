@@ -181,6 +181,7 @@ pre { white-space: pre-wrap; font-size: 11.5px; color: var(--ink2); margin: 4px 
     <div class="cols2"><div class="card" id="fx-pos"></div><div class="card" id="fx-news"></div></div>
     <div class="card" id="fx-sig"></div>
     <div class="card" id="fx-trades"></div>
+    <div class="card" id="fx-missed"></div>
     <div class="card" id="fx-diary"></div>
   </div>
   <div class="view" id="v-notizie">
@@ -778,6 +779,14 @@ function renderForex() {
       return `<tr><td class="sym">${esc(p)}</td><td class="n lp" data-lp="${esc(p)}">${fxPx(g.price, p)}</td>
         <td>${st(a)}${a.trend ? `<div class="muted small">tendenza ${esc(a.trend)}${a.atr_pips != null ? " · movimento medio " + fmt(a.atr_pips, 1) + " pip" : ""}</div>` : ""}</td>
         <td>${st(b)}${b.range_pips != null ? `<div class="muted small">range notte ${fmt(b.range_pips, 0)} pip</div>` : ""}</td></tr>`; }).join("")}</table></div>`;
+  const ms = F.missed || [], mtot = ms.reduce((a, m) => a + (m.whatif ? m.whatif.pnl : 0), 0);
+  const WI = {target: "🎯 sarebbe andata a target", stop: "🛑 sarebbe andata a stop", "fine giornata": "🕓 chiusa a fine giornata", "ancora aperta": "⏳ sarebbe ancora aperta"};
+  $("#fx-missed").innerHTML = `<h2>Proposte che non hai preso</h2>` + (ms.length ? `
+    <p class="muted small" style="margin-top:0">Cosa sarebbe successo se le avessi autorizzate (stesso stop, target e lotti). Totale: <b class="${cls(mtot)}">${usd(mtot, true)}</b></p>
+    <div class="scroll"><table><tr><th>Quando</th><th>Coppia</th><th>Lato</th><th>Perché non presa</th><th>Cosa sarebbe successo</th><th class="n">Risultato</th></tr>
+    ${ms.map((m) => `<tr><td>${itDate(m.created)} ${itTime(m.created)}</td><td class="sym">${esc(m.pair)}</td><td>${m.side === "long" ? "compra" : "vende"}</td><td>${esc(m.outcome)}</td><td>${m.whatif ? WI[m.whatif.result] || esc(m.whatif.result) : "–"}</td><td class="n ${m.whatif ? cls(m.whatif.pnl) : ""}" style="font-weight:600">${m.whatif ? usd(m.whatif.pnl, true) : "–"}</td></tr>`).join("")}</table></div>
+    <div class="note">Indicativo: con massimo ${r.max_open} posizioni insieme e ${r.max_trades_per_day} operazioni al giorno non potevi prenderle tutte. Non conta nel conto né nel diario.</div>`
+    : `<p class="empty">Nessuna proposta saltata finora.</p>`);
   const dy = F.diary, drow = (k, v) => `<tr><td>${esc(STRAT[k] || k)}</td><td class="n">${v.trades}</td><td class="n">${v.win_rate == null ? "–" : v.win_rate + " %"}</td><td class="n ${cls(v.pnl)}" style="font-weight:600">${usd(v.pnl, true)}</td></tr>`;
   const dtab = (title, o) => Object.keys(o).length ? `<h3 style="font-size:13px;margin:14px 0 4px">${title}</h3><table><tr><th></th><th class="n">Operazioni</th><th class="n">In guadagno</th><th class="n">Risultato</th></tr>${Object.entries(o).map(([k, v]) => drow(k, v)).join("")}</table>` : "";
   $("#fx-diary").innerHTML = `<h2>Diario: cosa stiamo imparando</h2>` + (dy.trades ? `
@@ -793,7 +802,34 @@ function renderForex() {
 }
 
 // live prices: a light request every 2 seconds, only in the forex app, only while the page is visible
-const LIVE = {last: {}, bad: 0};
+const LIVE = {last: {}, hist: {}, bad: 0, q: null};
+// Yahoo prices are noisy (two servers can answer with slightly different quotes), so the screen shows the
+// middle value of the last 5 readings: single odd readings never reach the screen
+function liveSmooth(p, x, again) {
+  const h = (LIVE.hist[p] = again ? (LIVE.hist[p] || [x]) : (LIVE.hist[p] || []).concat(x).slice(-5));
+  return [...h].sort((a, b) => a - b)[h.length >> 1];
+}
+function liveShow(q, again) {
+  const sm = {};
+  document.querySelectorAll("[data-lp]").forEach((el) => {
+    const p = el.dataset.lp; if (q.prices[p] == null) return;
+    const x = sm[p] != null ? sm[p] : (sm[p] = liveSmooth(p, q.prices[p], again)), was = LIVE.last[p];
+    el.textContent = fxPx(x, p);
+    if (was != null && x !== was) { el.style.color = x > was ? "var(--good)" : "var(--crit-text)"; clearTimeout(el._t); el._t = setTimeout(() => el.style.color = "", 700); }
+  });
+  Object.assign(LIVE.last, sm);
+  document.querySelectorAll("[data-lpnl]").forEach((el) => {
+    const pos = (D.forex ? D.forex.positions : []).find((x) => String(x.id) === el.dataset.lpnl);
+    if (!pos) return;
+    if (sm[pos.pair] == null) sm[pos.pair] = liveSmooth(pos.pair, q.prices[pos.pair], again);
+    const x = sm[pos.pair], v = q.pnl_open[el.dataset.lpnl];
+    if (v == null || x == null || q.prices[pos.pair] == null) return;
+    // profit from the smoothed price: same ratio as the server's number for the raw price
+    const raw = q.prices[pos.pair], d0 = (pos.side === "long" ? 1 : -1) * (raw - pos.entry), d1 = (pos.side === "long" ? 1 : -1) * (x - pos.entry);
+    const pv = Math.abs(d0) > 1e-9 ? v * d1 / d0 : (pos.units ? 0 : v);
+    el.textContent = usd(pv, true); el.className = "n " + cls(pv);
+  });
+}
 async function liveTick() {
   if (!FX_APP || document.hidden) return;
   try {
@@ -801,17 +837,8 @@ async function liveTick() {
     if (r.status === 401) return;
     const q = await r.json();
     if (!q.prices) throw new Error(q.error || "no prices");
-    LIVE.bad = 0;
-    document.querySelectorAll("[data-lp]").forEach((el) => {
-      const p = el.dataset.lp, x = q.prices[p]; if (x == null) return;
-      const was = LIVE.last[p]; el.textContent = fxPx(x, p);
-      if (was != null && x !== was) { el.style.color = x > was ? "var(--good)" : "var(--crit-text)"; clearTimeout(el._t); el._t = setTimeout(() => el.style.color = "", 700); }
-      LIVE.last[p] = x;
-    });
-    document.querySelectorAll("[data-lpnl]").forEach((el) => {
-      const v = q.pnl_open[el.dataset.lpnl]; if (v == null) return;
-      el.textContent = usd(v, true); el.className = "n " + cls(v);
-    });
+    LIVE.bad = 0; LIVE.q = q;
+    liveShow(q);
     $("#updated").textContent = "prezzi in diretta " + new Date().toLocaleTimeString("it-IT");
   } catch (e) { if (++LIVE.bad === 3) $("#updated").textContent = "prezzi in diretta non disponibili"; }
 }
@@ -826,7 +853,7 @@ function renderHeader() {
 
 function renderAll() {
   const focused = document.activeElement && document.activeElement.matches("input[data-idx]") ? document.activeElement.dataset.idx : null;
-  renderHeader(); renderHero(); renderTodo(); renderRules(); drawEquity(); renderSignals(); renderResults(); renderForex(); renderNews(); renderSystem(); renderNotif();
+  renderHeader(); renderHero(); renderTodo(); renderRules(); drawEquity(); renderSignals(); renderResults(); renderForex(); if (FX_APP && LIVE.q) liveShow(LIVE.q, true); renderNews(); renderSystem(); renderNotif();
   if (focused) { const i = document.querySelector(`input[data-idx="${focused}"]`); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
 }
 

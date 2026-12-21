@@ -329,6 +329,43 @@ class LiveQuotes(unittest.TestCase):
             shutil.rmtree(tmp)
 
 
+class MissedTrades(unittest.TestCase):
+    def order(self, side="long"):
+        # entry 1.1000 + 1 pip spread; stop 20 pips away, target 40
+        return {"pair": "EURUSD", "side": side, "price": 1.1000, "lots": 0.25, "created": "2026-12-21T12:00:00Z",
+                "sl": 1.0979 if side == "long" else 1.1021, "tp": 1.1041 if side == "long" else 1.0959}
+
+    def test_what_would_have_happened(self):
+        rules = fx.load_rules("/nonexistent")
+        up = bars(UTC(2026, 12, 21, 12, 0), 12, lambda i: 1.1000 + 0.0005 * i)
+        w = fx.whatif(self.order(), up, rules, UTC(2026, 12, 21, 13))
+        self.assertEqual(w["result"], "target")
+        self.assertGreater(w["pnl"], 0)
+        w = fx.whatif(self.order("short"), up, rules, UTC(2026, 12, 21, 13))
+        self.assertEqual(w["result"], "stop")
+        self.assertLess(w["pnl"], 0)
+        flat = bars(UTC(2026, 12, 21, 12, 0), 3, lambda i: 1.1000)
+        self.assertEqual(fx.whatif(self.order(), flat, rules, UTC(2026, 12, 21, 12, 20))["result"], "ancora aperta")
+        self.assertIsNone(fx.whatif(self.order(), [], rules, UTC(2026, 12, 21, 12, 20)))
+
+
+class PushLog(unittest.TestCase):
+    def test_every_push_is_written_down(self):
+        import push
+        old = os.getcwd()
+        tmp = tempfile.mkdtemp()
+        try:
+            os.chdir(tmp)
+            os.makedirs("trader/state")
+            push._log("prova", "forex", 1, [])
+            with open("trader/state/pushlog.json") as fh:
+                rows = json.load(fh)["log"]
+            self.assertEqual((rows[0]["title"], rows[0]["app"], rows[0]["sent"]), ("prova", "forex", 1))
+        finally:
+            os.chdir(old)
+            shutil.rmtree(tmp)
+
+
 class ForexHtml(unittest.TestCase):
     def test_forex_page_carries_its_own_manifest_in_the_html(self):
         import server

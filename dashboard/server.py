@@ -184,6 +184,49 @@ def chart_bars(src, symbol):
     return doc
 
 
+_quote_cache = {"t": 0, "doc": None}
+
+
+def _yahoo_last(pair):
+    """Latest traded price of a pair from Yahoo's 1-minute chart (the 'meta' block is updated every few seconds)."""
+    offline = os.environ.get("DASH_OFFLINE_QUOTES_FX")
+    if offline:
+        with open(os.path.join(offline, pair + ".json"), encoding="utf-8") as fh:
+            return float(json.load(fh)["chart"]["result"][0]["meta"]["regularMarketPrice"])
+    al = common.alerts()
+    for host in al.YAHOO_HOSTS:
+        code, body = al._get("https://%s/v8/finance/chart/%s?range=1d&interval=1m" % (host, forexsim.YAHOO[pair]))
+        if code == 200:
+            return float(json.loads(body)["chart"]["result"][0]["meta"]["regularMarketPrice"])
+    raise OSError("nessun prezzo per " + pair)
+
+
+def fx_quotes(now):
+    """Live prices of the forex pairs plus the running profit of the open positions (cached 1 s, fetched in parallel)."""
+    hit = _quote_cache
+    if hit["doc"] and time.time() - hit["t"] < 1:
+        return hit["doc"]
+    st = common.read_json(forexsim.STATE_PATH) or {"positions": []}
+    pairs = list(forexsim.load_rules()["pairs"])
+    prices, errors = {}, {}
+
+    def one(p):
+        try:
+            prices[p] = _yahoo_last(p)
+        except Exception as e:  # one pair failing must not hide the others
+            errors[p] = str(e)
+    threads = [threading.Thread(target=one, args=(p,)) for p in pairs]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(8)
+    doc = {"time": common.iso_z(now), "prices": prices, "errors": errors,
+           "pnl_open": {p["id"]: round(forexsim.pnl_usd(p["pair"], p["side"], p["units"], p["entry"], prices[p["pair"]]), 2)
+                        for p in st.get("positions", []) if p["pair"] in prices}}
+    hit.update(t=time.time(), doc=doc)
+    return doc
+
+
 def forex_state(now):
     st = common.read_json(forexsim.STATE_PATH)
     if not st:
@@ -349,6 +392,11 @@ class Handler(BaseHTTPRequestHandler):
             if not push.available():
                 return self._send(503, {"error": "sulla VPS manca python3-cryptography"})
             return self._send(200, {"key": push.public_key()})
+        if path == "/api/fxquotes":
+            try:
+                return self._send(200, fx_quotes(now_utc()))
+            except Exception as e:
+                return self._send(502, {"error": "prezzi non disponibili: %s" % e})
         if path == "/api/chart":
             q = dict(x.partition("=")[::2] for x in self.path.partition("?")[2].split("&") if x)
             try:

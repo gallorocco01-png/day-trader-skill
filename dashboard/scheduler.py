@@ -70,7 +70,7 @@ JOBS = [
      "needs": "trader/state/propsim.json", "handler": "propsim"},
     # forex trades 24 hours from Sunday to Friday: forexsim.py itself skips the weekend
     {"name": "forex", "label": "Forex automatico simulato (notizie, entrate, stop)", "lane": "forex",
-     "cmd": [PY, os.path.join(DASH, "forexsim.py"), "tick", "--json"], "every": 5, "from": "00:00", "to": "23:55",
+     "cmd": [PY, os.path.join(DASH, "forexsim.py"), "tick", "--json"], "every": 1, "from": "00:00", "to": "23:55",
      "trading_days": False, "handler": "forex"},
 ]
 

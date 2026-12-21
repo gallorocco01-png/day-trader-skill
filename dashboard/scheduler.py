@@ -172,6 +172,31 @@ def _fx_reminders():
                url="/forex", tag="fx-remind-%s" % o["id"], urgent=True, app="forex", ttl=300)
 
 
+def _entries_today(today, symbols=None):
+    """The symbols whose entry was already announced on `today` (New York date); adds `symbols` when given.
+
+    Kept in scheduler.json, so neither a restart nor a new watchlist announces the same entry twice."""
+    with _lock:
+        cur = common.read_json(STATE, {"jobs": {}}) or {"jobs": {}}
+        seen = cur.get("entries_notified") or {}
+        done = set(seen.get("symbols", [])) if seen.get("date") == today else set()
+        if symbols:
+            done |= set(symbols)
+            cur["entries_notified"] = {"date": today, "symbols": sorted(done)}
+            common.write_json(STATE, cur)
+        return done
+
+
+def _notify_entries(symbols):
+    """One push for all the other entries of a check, however many they are (`symbols`: strongest first)."""
+    if not symbols:
+        return
+    names = ", ".join(symbols[:5]) + (" e altri %d" % (len(symbols) - 5) if len(symbols) > 5 else "")
+    title = ("Nuovo segnale: %s" % symbols[0] if len(symbols) == 1
+             else "%d nuovi segnali, il più forte è %s" % (len(symbols), symbols[0]))
+    notify(title, "%s. Una sola operazione alla volta: li trovi nei Segnali." % names, url="/#segnali", tag="entries")
+
+
 def autopilot(symbol, now):
     """An entry fired: prepare the whole order (plan, odds, size, risk check) and notify.
 
@@ -196,13 +221,15 @@ def autopilot(symbol, now):
             return {"log": log}
     risk = common.read_json("trader/state/risk.json", {}) or {}
     orders = (common.read_json("trader/orders.json", {}) or {}).get("orders", [])
-    tm = common.read_json("trader/timemachine.json", {}) or {}
+    # a failed replay (a new listing has no past sessions) leaves the file of an older trade: never quote those odds
+    tm_ok = any(r["cmd"] == "timemachine.py" and r["code"] == 0 for r in log)
+    tm = (common.read_json("trader/timemachine.json", {}) or {}) if tm_ok else {}
     mc = tm.get("mc") or {}
     res = (risk.get("results") or [{}])[0]
     if orders and res.get("verdict") == "PASS":
         o = orders[0]
         odds = (" Probabilità: target %d%%, stop %d%%." % (round(mc["p_target"] * 100), round(mc["p_stop"] * 100))
-                if mc.get("p_target") is not None else "")
+                if mc.get("p_target") is not None else " Probabilità non disponibili: controlla lo storico del titolo.")
         notify("Ordine pronto: %s" % symbol, "Compra %s %s a mercato, stop %s, target %s.%s" % (
             o["qty"], symbol, o.get("stop_loss_stop_price"), o.get("take_profit_limit_price"), odds),
             url="/#oggi", tag="order-" + symbol, urgent=True)
@@ -251,17 +278,21 @@ def handle(kind, out, now):
             notify("Avviso di prezzo", str(r.get("message", r)), url="/#notizie", tag="alert")
     elif kind == "entries":
         old = common.read_json(ENTRY_SCAN, {}) or {}
-        before = {r["symbol"] for r in old.get("rows", []) if (r.get("result") or {}).get("status") == "triggered"}
+        today = common.ny(now).date().isoformat()
+        before = _entries_today(today) | {
+            r["symbol"] for r in old.get("rows", []) if (r.get("result") or {}).get("status") == "triggered"
+            and (r.get("result") or {}).get("date") == today}
         rows = doc if isinstance(doc, list) else []
         common.write_json(ENTRY_SCAN, {"checked": stamp, "rows": rows})
         fired = [r for r in rows if (r.get("result") or {}).get("status") == "triggered" and r["symbol"] not in before]
         # strongest breakout first; one trade at a time, so only the first one gets an order
         fired.sort(key=lambda r: -float(((r.get("result") or {}).get("last") or {}).get("vs_level_pct") or 0))
+        # remember them all, those of the last check too: a symbol is announced once a day
+        _entries_today(today, before | {r["symbol"] for r in fired})
         if fired:
-            autopilot(fired[0]["symbol"], now)
-        for r in fired[1:]:
-            notify("Entrata anche su %s" % r["symbol"], "Una sola operazione alla volta: questa la trovi nei Segnali.",
-                   url="/#segnali", tag="entry-" + r["symbol"])
+            symbols = [r["symbol"] for r in fired]
+            res = autopilot(symbols[0], now) or {}
+            _notify_entries(symbols if res.get("skipped") else symbols[1:])
     elif kind == "propsim":
         for t in (doc.get("result") or {}).get("closed", []):
             notify("%s chiusa: %+.2f $" % (t["symbol"], t["pnl"]), "%s azioni uscite a %s (%s)." % (

@@ -134,6 +134,67 @@ class Clock(unittest.TestCase):
             self.assertNotIn("trader-broker", " ".join(j["cmd"]), j["name"])
 
 
+class Entries(unittest.TestCase):
+    """What the watchlist check sends to the phone."""
+    NOW = "2026-10-19 09:55"
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.cwd = os.getcwd()
+        os.chdir(self.dir)
+        self.sent, self.auto, self.skip = [], [], False
+        self.old = scheduler.notify, scheduler.autopilot, scheduler._run
+        scheduler.notify = lambda title, body, **kw: self.sent.append((title, body))
+
+        def auto(symbol, now):
+            self.auto.append(symbol)
+            return {"skipped": "posizione aperta"} if self.skip else {"verdict": "PASS"}
+        scheduler.autopilot = auto
+
+    def tearDown(self):
+        scheduler.notify, scheduler.autopilot, scheduler._run = self.old
+        os.chdir(self.cwd)
+        shutil.rmtree(self.dir)
+
+    def check(self, symbols, now=NOW):
+        rows = [{"symbol": s, "result": {"status": "triggered", "date": now[:10], "last": {"vs_level_pct": 100 - i}}}
+                for i, s in enumerate(symbols)]
+        scheduler.handle("entries", json.dumps(rows), common.parse_now(now))
+
+    def test_many_entries_are_one_push(self):
+        self.check(["S%d" % i for i in range(57)])
+        self.assertEqual(self.auto, ["S0"])
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("56 nuovi segnali", self.sent[0][0])
+        self.assertIn("S1", self.sent[0][0])
+
+    def test_a_symbol_is_announced_once_a_day(self):
+        self.check(["AA", "BB"])
+        self.check(["CC"])          # a new watchlist without AA and BB
+        self.check(["AA", "BB"])    # and back again
+        self.assertEqual(self.auto, ["AA", "CC"])
+        self.assertEqual(len(self.sent), 1)
+        self.check(["AA"], "2026-10-20 09:55")
+        self.assertEqual(self.auto, ["AA", "CC", "AA"])
+
+    def test_with_a_position_open_all_go_in_the_group(self):
+        self.skip = True
+        self.check(["AA", "BB"])
+        self.assertEqual(len(self.sent), 1)
+        self.assertIn("2 nuovi segnali", self.sent[0][0])
+
+    def test_failed_time_machine_never_quotes_old_odds(self):
+        common.write_json("trader/timemachine.json", {"mc": {"p_target": 0.77, "p_stop": 0.11}})
+        common.write_json("trader/orders.json", {"orders": [{"qty": "8", "stop_loss_stop_price": "14.06",
+                                                             "take_profit_limit_price": "23.24"}]})
+        common.write_json("trader/state/risk.json", {"results": [{"verdict": "PASS"}]})
+        for code, expected in ((1, "Probabilità non disponibili"), (0, "target 77%")):
+            scheduler._run = lambda cmd, timeout=300: (code if "timemachine" in cmd[1] else 0, "")
+            self.old[1]("CSBR", common.parse_now(self.NOW))
+            self.assertIn("Ordine pronto", self.sent[-1][0])
+            self.assertIn(expected, self.sent[-1][1])
+
+
 class Push(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()

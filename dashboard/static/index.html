@@ -436,7 +436,7 @@ function renderTodo() {
     big = s.status === "superata" ? "Complimenti, la simulazione è superata" : "La simulazione è finita";
     body = "Puoi ricominciarla: vedi Sistema, Regole della sfida."; }
   else if (ready.length) { icon = "⚡"; ic = "i-warn"; big = `C'è un segnale da eseguire: ${esc(ready[0].order.symbol)}`;
-    body = "Inseriscilo subito, prima che il prezzo si allontani." + ready.map(ticketHtml).join(""); }
+    body = "Inseriscilo subito, prima che il prezzo si allontani." + ready.map(ticketHtml).join("") + pos.map(positionHtml).join(""); }
   else if (pos.length) { icon = "⏳"; big = `Hai ${pos.length} posizion${pos.length === 1 ? "e aperta" : "i aperte"}: lascia lavorare stop e target`;
     body = pos.map(positionHtml).join(""); }
   else if (s && s.day_paused) { icon = "🛑"; ic = "i-ko"; big = "Limite di perdita di oggi raggiunto"; body = "Niente più operazioni oggi: si riparte domani."; }

@@ -15,9 +15,10 @@ Writes:
     trader/state/alert-feed.json  every alert that rang
     trader/state/entry-scan.json  the latest check of the watchlist's entries
 
-When the watchlist check sees an entry fire, it prepares the whole order
-(trader-entry, -exit, -timemachine, -budget, -risk) and sends a push
-notification to the installed web app. Nothing is ever placed.
+When the watchlist check sees an entry standing and the simulation has a free
+slot (two positions at most), it prepares the whole order (trader-entry, -exit,
+-budget, -risk, -timemachine) and sends a push notification to the installed
+web app. Nothing is ever placed.
 Turn jobs off with trader/schedule.json: {"disabled": ["news"]}.
 """
 
@@ -172,71 +173,138 @@ def _fx_reminders():
                url="/forex", tag="fx-remind-%s" % o["id"], urgent=True, app="forex", ttl=300)
 
 
-def _entries_today(today, symbols=None):
+def _entries_today(today, symbols=None, key="entries_notified"):
     """The symbols whose entry was already announced on `today` (New York date); adds `symbols` when given.
+    With key="entries_ordered": the symbols that already had their order prepared.
 
     Kept in scheduler.json, so neither a restart nor a new watchlist announces the same entry twice."""
     with _lock:
         cur = common.read_json(STATE, {"jobs": {}}) or {"jobs": {}}
-        seen = cur.get("entries_notified") or {}
+        seen = cur.get(key) or {}
         done = set(seen.get("symbols", [])) if seen.get("date") == today else set()
         if symbols:
             done |= set(symbols)
-            cur["entries_notified"] = {"date": today, "symbols": sorted(done)}
+            cur[key] = {"date": today, "symbols": sorted(done)}
             common.write_json(STATE, cur)
         return done
 
 
-def _notify_entries(symbols):
+def _notify_entries(symbols, no_order=""):
     """One push for all the other entries of a check, however many they are (`symbols`: strongest first)."""
     if not symbols:
         return
     names = ", ".join(symbols[:5]) + (" e altri %d" % (len(symbols) - 5) if len(symbols) > 5 else "")
     title = ("Nuovo segnale: %s" % symbols[0] if len(symbols) == 1
              else "%d nuovi segnali, il più forte è %s" % (len(symbols), symbols[0]))
-    notify(title, "%s. Una sola operazione alla volta: li trovi nei Segnali." % names, url="/#segnali", tag="entries")
+    body = ("Nessun ordine: %s. Segnali: %s." % (no_order, names) if no_order
+            else "%s. Li trovi nei Segnali." % names)
+    notify(title, body, url="/#segnali", tag="entries")
 
 
-def autopilot(symbol, now):
-    """An entry fired: prepare the whole order (plan, odds, size, risk check) and notify.
+ORDER_WAIT_MIN = 10      # a prepared order waits this long for your tap before another takes its place
+MAX_TRIES = 5            # candidates tried in one check
+AUTO_CONFIG = "trader/state/auto-config.json"
+AUTO_PORTFOLIO = "trader/state/auto-portfolio.json"
 
-    It only writes the skills' files. Nothing is placed: the order waits on the
-    dashboard for your tap on Conferma (simulation) or for you in your platform."""
-    sim = common.read_json("trader/state/propsim.json")
-    if sim:
-        today = common.ny(now).date().isoformat()
-        if sim.get("status") != "attiva" or sim.get("positions") or (sim.get("days", {}).get(today) or {}).get("paused"):
-            return {"skipped": "una posizione aperta, la giornata in pausa o la sfida chiusa"}
-    log = []
-    for cmd in (S("trader-entry", "entry.py") + ["check", symbol, "--setup", "orb", "--write"],
-                S("trader-exit", "exit.py") + ["plan", "--write"],
-                S("trader-timemachine", "timemachine.py") + ["run", "--write"],
-                S("trader-budget", "size.py") + ["--write"],
-                S("trader-risk", "check.py")):
-        code, out = _run(cmd)
-        log.append({"cmd": os.path.basename(cmd[1]), "code": code, "out": out[-600:]})
-        if code not in (0, 1) and "check.py" not in cmd[1]:
-            notify("%s: entrata scattata" % symbol, "Non sono riuscito a preparare l'ordine (%s). Guarda la dashboard."
-                   % os.path.basename(cmd[1]), url="/#segnali", tag="entry-" + symbol)
-            return {"log": log}
+
+def _waiting_order(sim, now, today):
+    """The symbol of an order prepared in the last minutes that can still be confirmed, or None."""
+    import propsim  # noqa: E402
+    doc = common.read_json("trader/orders.json", {}) or {}
+    limit = common.iso_z(now - datetime.timedelta(minutes=ORDER_WAIT_MIN))
+    if str(doc.get("created_at") or "") < limit:
+        return None
     risk = common.read_json("trader/state/risk.json", {}) or {}
-    orders = (common.read_json("trader/orders.json", {}) or {}).get("orders", [])
-    # a failed replay (a new listing has no past sessions) leaves the file of an older trade: never quote those odds
-    tm_ok = any(r["cmd"] == "timemachine.py" and r["code"] == 0 for r in log)
-    tm = (common.read_json("trader/timemachine.json", {}) or {}) if tm_ok else {}
-    mc = tm.get("mc") or {}
-    res = (risk.get("results") or [{}])[0]
-    if orders and res.get("verdict") == "PASS":
-        o = orders[0]
+    return next((c["order"]["symbol"] for c in propsim.pending_orders(doc, risk, sim, today) if c["can_confirm"]), None)
+
+
+def _candidates(rows, sim, now, today):
+    """Entries that fired today and still hold above the level at the last closed bar, strongest first."""
+    local = common.ny(now)
+    now_m = local.hour * 60 + local.minute
+    out_of = _entries_today(today, key="entries_ordered") | {p["symbol"] for p in sim["positions"]} | {
+        t["symbol"] for t in sim.get("closed", []) if str(t.get("closed_at", ""))[:10] == today}
+    good = []
+    for r in rows:
+        res = r.get("result") or {}
+        last, rng = res.get("last") or {}, res.get("opening_range") or {}
+        if (res.get("status") != "triggered" or res.get("date") != today or r["symbol"] in out_of
+                or float(last.get("vs_level_pct") or 0) <= 0 or not rng.get("high") or not rng.get("low")
+                or not 0 <= now_m - _hm(last["bar_start"]) <= 20):
+            continue
+        good.append(r)
+    return sorted(good, key=lambda r: -float(r["result"]["last"]["vs_level_pct"]))
+
+
+def _prepare(row, cfg, now):
+    """Plan, size and check one entry at its last price. Returns the order when trader-risk passes it, else None."""
+    sym, res = row["symbol"], row["result"]
+    end = _hm(res["last"]["bar_start"]) + 5
+    clock = "%d:%02d %s" % ((end // 60 - 1) % 12 + 1, end % 60, "AM" if end < 720 else "PM")
+    rng = res["opening_range"]
+    for cmd in (S("trader-entry", "entry.py") + ["check", sym, "--setup", "orb", "--write"],
+                S("trader-exit", "exit.py") + ["plan", "--symbol", sym, "--setup", "orb", "--date", res["date"],
+                                               "--entry", str(res["last"]["close"]), "--time", clock,
+                                               "--entry-bar", str((end - 570) // 5 - 1), "--interval", "5m",
+                                               "--or-high", str(rng["high"]), "--or-low", str(rng["low"]),
+                                               "--or-minutes", str(rng.get("minutes") or 15), "--write"],
+                S("trader-budget", "size.py") + ["--config", AUTO_CONFIG, "--portfolio", AUTO_PORTFOLIO, "--write"],
+                S("trader-risk", "check.py") + ["--config", AUTO_CONFIG]):
+        code, out = _run(cmd)
+        if code != 0:
+            print("%s: %s non prepara l'ordine: %s" % (sym, os.path.basename(cmd[1]), out.strip()[-300:]),
+                  file=sys.stderr)
+            return None
+    order = ((common.read_json("trader/orders.json", {}) or {}).get("orders") or [{}])[0]
+    verdict = ((common.read_json("trader/state/risk.json", {}) or {}).get("results") or [{}])[0].get("verdict")
+    return order if order.get("symbol") == sym and verdict == "PASS" else None
+
+
+def autopilot(rows, now):
+    """A free slot and a live entry: prepare the whole order (plan, size, risk check, odds) and notify.
+
+    Runs at every check, so a slot freed by a closed position gets the strongest entry still standing, at
+    today's price. With a position already open the new one risks half. It only writes the skills' files.
+    Nothing is placed: the order waits on the dashboard for your tap on Conferma (simulation) or for you in
+    your platform. Returns {"order": symbol} or {"no_order": why}."""
+    import propsim  # noqa: E402
+    sim = common.read_json(propsim.STATE_PATH)
+    if not sim:
+        return {"no_order": "la sfida simulata non è avviata"}
+    today = common.ny(now).date().isoformat()
+    why = propsim.slot_reason(sim, propsim.load_rules(), today)
+    if why:
+        return {"no_order": why}
+    waiting = _waiting_order(sim, now, today)
+    if waiting:
+        return {"no_order": "c'è già %s da confermare" % waiting}
+    cfg = common.read_json("trader/config.json", {}) or {}
+    loss = float(cfg.get("max_loss_per_trade_usd") or 0)
+    if sim["positions"]:
+        loss = round(loss / 2.0, 2)
+    pnl = (sim.get("days", {}).get(today) or {}).get("pnl", 0.0)
+    used = max(0.0, -pnl) + propsim.open_risk(sim)
+    daily = float(cfg.get("max_daily_loss_usd") or 0)
+    if daily and used + loss > daily:
+        return {"no_order": "supererebbe il tuo limite di perdita di oggi"}
+    common.write_json(AUTO_CONFIG, dict(cfg, max_loss_per_trade_usd=loss))
+    common.write_json(AUTO_PORTFOLIO, {"cash": round(sim["balance"] - propsim.open_cost(sim), 2), "positions": []})
+    for row in _candidates(rows, sim, now, today)[:MAX_TRIES]:
+        o = _prepare(row, cfg, now)
+        if not o:
+            continue
+        sym = row["symbol"]
+        _entries_today(today, {sym}, key="entries_ordered")
+        # a failed replay (a new listing has no past sessions) leaves the file of an older trade: never quote it
+        code, _ = _run(S("trader-timemachine", "timemachine.py") + ["run", "--write"])
+        mc = ((common.read_json("trader/timemachine.json", {}) or {}).get("mc") or {}) if code == 0 else {}
         odds = (" Probabilità: target %d%%, stop %d%%." % (round(mc["p_target"] * 100), round(mc["p_stop"] * 100))
                 if mc.get("p_target") is not None else " Probabilità non disponibili: controlla lo storico del titolo.")
-        notify("Ordine pronto: %s" % symbol, "Compra %s %s a mercato, stop %s, target %s.%s" % (
-            o["qty"], symbol, o.get("stop_loss_stop_price"), o.get("take_profit_limit_price"), odds),
-            url="/#oggi", tag="order-" + symbol, urgent=True)
-    else:
-        why = "; ".join(res.get("reasons") or []) or "nessun ordine possibile con le tue regole"
-        notify("%s: entrata scattata ma bloccata" % symbol, why[:180], url="/#segnali", tag="entry-" + symbol)
-    return {"log": log, "verdict": res.get("verdict")}
+        notify("Ordine pronto: %s" % sym, "Compra %s %s a mercato, stop %s, target %s.%s" % (
+            o["qty"], sym, o.get("stop_loss_stop_price"), o.get("take_profit_limit_price"), odds),
+            url="/#oggi", tag="order-" + sym, urgent=True)
+        return {"order": sym}
+    return {"no_order": "nessun segnale rispetta le tue regole adesso"}
 
 
 def _parse(out):
@@ -285,14 +353,12 @@ def handle(kind, out, now):
         rows = doc if isinstance(doc, list) else []
         common.write_json(ENTRY_SCAN, {"checked": stamp, "rows": rows})
         fired = [r for r in rows if (r.get("result") or {}).get("status") == "triggered" and r["symbol"] not in before]
-        # strongest breakout first; one trade at a time, so only the first one gets an order
+        # strongest breakout first
         fired.sort(key=lambda r: -float(((r.get("result") or {}).get("last") or {}).get("vs_level_pct") or 0))
         # remember them all, those of the last check too: a symbol is announced once a day
         _entries_today(today, before | {r["symbol"] for r in fired})
-        if fired:
-            symbols = [r["symbol"] for r in fired]
-            res = autopilot(symbols[0], now) or {}
-            _notify_entries(symbols if res.get("skipped") else symbols[1:])
+        res = autopilot(rows, now)     # also with nothing new: a slot may be free again
+        _notify_entries([r["symbol"] for r in fired if r["symbol"] != res.get("order")], res.get("no_order", ""))
     elif kind == "propsim":
         for t in (doc.get("result") or {}).get("closed", []):
             notify("%s chiusa: %+.2f $" % (t["symbol"], t["pnl"]), "%s azioni uscite a %s (%s)." % (

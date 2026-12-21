@@ -32,6 +32,9 @@ import common  # noqa: E402
 RULES_PATH = "trader/propfirm.json"
 STATE_PATH = "trader/state/propsim.json"
 
+MAX_OPEN = 2     # positions open at the same time, as in the Forex simulation
+MAX_TRADES = 3   # new positions a day
+
 PRESETS = {
     "ttp_day_disciplined": {
         "name": "Trade The Pool · Day Disciplined (simulata)",
@@ -200,6 +203,31 @@ def _close(state, pos, price, now, reason, slip_pct):
     return trade
 
 
+def slot_reason(state, rules, day):
+    """Why no new position can open now ("" when one can). Both limits can be set in trader/propfirm.json."""
+    row = state.get("days", {}).get(day) or {}
+    if state["status"] != "attiva":
+        return "la sfida è %s" % state["status"]
+    if row.get("paused"):
+        return "hai raggiunto il limite di perdita di oggi"
+    if len(state["positions"]) >= int(rules.get("max_open") or MAX_OPEN):
+        names = [p["symbol"] for p in state["positions"]]
+        return "hai già %s apert%s" % (" e ".join(names), "a" if len(names) == 1 else "e")
+    cap = int(rules.get("max_trades_per_day") or MAX_TRADES)
+    if row.get("trades", 0) >= cap:
+        return "hai già fatto %d operazioni oggi" % cap
+    return ""
+
+
+def open_cost(state):
+    return sum(p["entry"] * p["qty"] for p in state["positions"])
+
+
+def open_risk(state):
+    """What the open positions lose if every stop is hit."""
+    return sum(max(0.0, p["entry"] - p["stop"]) * p["qty"] for p in state["positions"])
+
+
 def pending_orders(orders_doc, risk_doc, state, today):
     """The proposals in trader/orders.json, each with its risk verdict and whether it can be confirmed."""
     fp = common.load("trader-risk", "check.py").fingerprint
@@ -217,6 +245,8 @@ def pending_orders(orders_doc, risk_doc, state, today):
             why = "il controllo di trader-risk non è di oggi"
         elif f in state.get("confirmed", []):
             why = "già confermato"
+        elif str(o.get("symbol", "")).upper() in {p["symbol"] for p in state.get("positions", [])}:
+            why = "hai già una posizione aperta su questo titolo"
         elif str(o.get("side")) != "buy":
             why = "la simulazione accetta solo acquisti (come le skill)"
         out.append({"index": i, "fingerprint": f, "order": o, "verdict": (r or {}).get("verdict"),
@@ -237,6 +267,9 @@ def confirm(state, rules, orders_doc, risk_doc, index, quote, now, fingerprint=N
     row = day_row(state, today)
     if row.get("paused"):
         raise SimError("oggi hai raggiunto il limite di perdita giornaliero: riprendi domani")
+    full = slot_reason(state, rules, today)
+    if full:
+        raise SimError("niente nuove posizioni: %s" % full)
     cands = pending_orders(orders_doc, risk_doc, state, today)
     pick = next((c for c in cands if c["index"] == index), None)
     if not pick:
@@ -257,8 +290,9 @@ def confirm(state, rules, orders_doc, risk_doc, index, quote, now, fingerprint=N
     if price >= target:
         raise SimError("il prezzo (%.2f) ha già superato il target (%.2f)" % (price, target))
     qty = int(float(o["qty"]))
-    if qty * price > equity(state):
-        raise SimError("controvalore %.2f $ oltre il conto (%.2f $)" % (qty * price, equity(state)))
+    free = equity(state) - open_cost(state)
+    if qty * price > free:
+        raise SimError("controvalore %.2f $ oltre il denaro libero (%.2f $)" % (qty * price, free))
     pos = {"id": state["next_id"], "symbol": o["symbol"].upper(), "qty": qty, "entry": _r2(price),
            "stop": stop, "target": target, "flat_by": plan.get("flat_by") or "15:55",
            "setup": plan.get("setup"), "opened_at": common.iso_z(now), "fingerprint": pick["fingerprint"],

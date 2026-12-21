@@ -50,6 +50,26 @@ class Challenge(unittest.TestCase):
         with self.assertRaises(propsim.SimError):  # one yes covers one order, once
             propsim.confirm(st, rules, orders, risk, 1, {"price": 364.2}, now)
 
+    def test_two_positions_at_once_and_not_a_third(self):
+        rules, st = fresh()
+        orders, risk = orders_and_risk()
+        now = common.parse_now("2026-10-19 10:16")
+        propsim.confirm(st, rules, orders, risk, 1, {"price": 364.2}, now)
+        fp = common.load("trader-risk", "check.py").fingerprint
+
+        def other(sym, qty):
+            o = json.loads(json.dumps(orders).replace("TSLA", sym))
+            o["orders"][0]["qty"] = qty
+            return o, dict(risk, results=[dict(risk["results"][0], fingerprint=fp(o["orders"][0]))])
+        with self.assertRaisesRegex(propsim.SimError, "questo titolo"):
+            propsim.confirm(st, rules, *other("TSLA", "2"), 1, {"price": 364.2}, now)
+        with self.assertRaisesRegex(propsim.SimError, "denaro libero"):
+            propsim.confirm(st, rules, *other("AMD", "7"), 1, {"price": 364.2}, now)
+        propsim.confirm(st, rules, *other("AMD", "2"), 1, {"price": 364.2}, now)
+        self.assertEqual([p["symbol"] for p in st["positions"]], ["TSLA", "AMD"])
+        with self.assertRaisesRegex(propsim.SimError, "TSLA e AMD aperte"):
+            propsim.confirm(st, rules, *other("NVDA", "1"), 1, {"price": 364.2}, now)
+
     def test_market_closed_refuses(self):
         rules, st = fresh()
         orders, risk = orders_and_risk()
@@ -135,64 +155,137 @@ class Clock(unittest.TestCase):
 
 
 class Entries(unittest.TestCase):
-    """What the watchlist check sends to the phone."""
-    NOW = "2026-10-19 09:55"
+    """What the watchlist check prepares and sends to the phone."""
+    NOW = "2026-10-19 10:16"
 
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.cwd = os.getcwd()
         os.chdir(self.dir)
-        self.sent, self.auto, self.skip = [], [], False
-        self.old = scheduler.notify, scheduler.autopilot, scheduler._run
+        self.sent, self.cmds, self.codes = [], [], {}
+        self.old = scheduler.notify, scheduler._run
         scheduler.notify = lambda title, body, **kw: self.sent.append((title, body))
-
-        def auto(symbol, now):
-            self.auto.append(symbol)
-            return {"skipped": "posizione aperta"} if self.skip else {"verdict": "PASS"}
-        scheduler.autopilot = auto
+        scheduler._run = self.fake
+        common.write_json("trader/config.json", {"max_loss_per_trade_usd": 25, "max_daily_loss_usd": 80})
+        self.rules, self.sim = fresh()
+        common.write_json(propsim.RULES_PATH, self.rules)
+        self.save()
 
     def tearDown(self):
-        scheduler.notify, scheduler.autopilot, scheduler._run = self.old
+        scheduler.notify, scheduler._run = self.old
         os.chdir(self.cwd)
         shutil.rmtree(self.dir)
 
-    def check(self, symbols, now=NOW):
-        rows = [{"symbol": s, "result": {"status": "triggered", "date": now[:10], "last": {"vs_level_pct": 100 - i}}}
-                for i, s in enumerate(symbols)]
-        scheduler.handle("entries", json.dumps(rows), common.parse_now(now))
+    def save(self):
+        common.write_json(propsim.STATE_PATH, self.sim)
 
-    def test_many_entries_are_one_push(self):
+    def hold(self, sym, entry=100.0, stop=98.0, qty=10):
+        self.sim["positions"].append({"id": len(self.sim["positions"]) + 1, "symbol": sym, "qty": qty, "entry": entry,
+                                      "stop": stop, "target": entry * 2, "last_price": entry})
+        self.save()
+
+    def fake(self, cmd, timeout=300):
+        """The skills' scripts: size.py writes an order for the planned symbol, check.py passes it."""
+        name = os.path.basename(cmd[1])
+        self.cmds.append((name, cmd[2:]))
+        if name == "exit.py":
+            self.plan = cmd[cmd.index("--symbol") + 1]
+        if self.codes.get(name) or self.codes.get((name, getattr(self, "plan", None))):
+            return 1, "no"
+        if name == "size.py":
+            self.loss = common.read_json(scheduler.AUTO_CONFIG)["max_loss_per_trade_usd"]
+            self.cash = common.read_json(scheduler.AUTO_PORTFOLIO)["cash"]
+            common.write_json("trader/orders.json", {
+                "created_at": common.iso_z(self.now),
+                "orders": [{"symbol": self.plan, "side": "buy", "qty": "8", "stop_loss_stop_price": "14.06",
+                            "take_profit_limit_price": "23.24"}]})
+        if name == "check.py":
+            o = common.read_json("trader/orders.json")["orders"][0]
+            fp = common.load("trader-risk", "check.py").fingerprint(o)
+            common.write_json("trader/state/risk.json", {
+                "date": "2026-10-19", "results": [{"index": 1, "fingerprint": fp, "verdict": "PASS"}]})
+        return 0, ""
+
+    def check(self, symbols, now=NOW, over=1.0, bar="10:10"):
+        self.now = common.parse_now(now)
+        rows = [{"symbol": s, "result": {
+            "status": "triggered", "date": now[:10], "opening_range": {"high": 15.8, "low": 12.32, "minutes": 15},
+            "last": {"bar_start": bar, "close": 16.5, "vs_level_pct": over - i / 1000.0}}}
+            for i, s in enumerate(symbols)]
+        scheduler.handle("entries", json.dumps(rows), self.now)
+
+    def titles(self):
+        return [t for t, _ in self.sent]
+
+    def test_many_entries_are_one_order_and_one_push(self):
         self.check(["S%d" % i for i in range(57)])
-        self.assertEqual(self.auto, ["S0"])
-        self.assertEqual(len(self.sent), 1)
-        self.assertIn("56 nuovi segnali", self.sent[0][0])
-        self.assertIn("S1", self.sent[0][0])
+        self.assertEqual(self.titles(), ["Ordine pronto: S0", "56 nuovi segnali, il più forte è S1"])
+        plan = dict(self.cmds)["exit.py"]
+        self.assertEqual(plan[plan.index("--time") + 1], "10:15 AM")
+        self.assertEqual(plan[plan.index("--entry-bar") + 1], "8")
+        self.assertEqual(plan[plan.index("--entry") + 1], "16.5")    # the last price, not the old trigger
 
     def test_a_symbol_is_announced_once_a_day(self):
+        self.hold("XX")
+        self.hold("YY")
         self.check(["AA", "BB"])
         self.check(["CC"])          # a new watchlist without AA and BB
         self.check(["AA", "BB"])    # and back again
-        self.assertEqual(self.auto, ["AA", "CC"])
-        self.assertEqual(len(self.sent), 1)
-        self.check(["AA"], "2026-10-20 09:55")
-        self.assertEqual(self.auto, ["AA", "CC", "AA"])
+        self.assertEqual(self.titles(), ["2 nuovi segnali, il più forte è AA", "Nuovo segnale: CC"])
+        self.check(["AA"], "2026-10-20 10:16")
+        self.assertEqual(self.titles()[-1], "Nuovo segnale: AA")
 
-    def test_with_a_position_open_all_go_in_the_group(self):
-        self.skip = True
+    def test_two_positions_are_the_limit(self):
+        self.hold("XX")
+        self.check(["AA"])
+        self.assertEqual(self.titles(), ["Ordine pronto: AA"])
+        self.assertEqual((self.loss, self.cash), (12.5, 4000.0))    # half the risk, only the free money
+        self.hold("YY")
+        self.check(["BB"], "2026-10-19 10:28", bar="10:20")
+        self.assertIn("Nessun ordine: hai già XX e YY aperte", self.sent[-1][1])
+
+    def test_a_freed_slot_gets_an_old_entry_that_still_stands(self):
+        self.hold("XX")
+        self.hold("YY")
         self.check(["AA", "BB"])
-        self.assertEqual(len(self.sent), 1)
-        self.assertIn("2 nuovi segnali", self.sent[0][0])
+        self.sim["positions"].pop()
+        self.save()
+        self.check(["AA", "BB"])
+        self.assertEqual(self.titles()[-1], "Ordine pronto: AA")
+        n = len(self.sent)
+        self.check(["AA", "BB"], "2026-10-19 10:20", bar="10:15")    # AA still waits for the tap
+        self.assertEqual(len(self.sent), n)
+        self.check(["AA", "BB"], "2026-10-19 10:28", bar="10:20")    # not taken: the next one, never AA again
+        self.assertEqual(self.titles()[n:], ["Ordine pronto: BB"])
+
+    def test_faded_stale_or_refused_entries_get_no_order(self):
+        self.check(["AA"], over=-0.2)
+        self.check(["BB"], bar="09:45")
+        self.assertFalse(self.cmds)
+        self.assertIn("Nessun ordine", self.sent[-1][1])
+        self.codes[("size.py", "CC")] = 1                             # refused: the next candidate is tried
+        self.check(["CC", "DD"])
+        self.assertIn("Ordine pronto: DD", self.titles())
+
+    def test_daily_limits_stop_new_orders(self):
+        self.sim["days"]["2026-10-19"] = {"start_balance": 5000.0, "pnl": -60.0, "trades": 2, "paused": False}
+        self.save()
+        self.check(["AA"])
+        self.assertIn("limite di perdita", self.sent[-1][1])
+        self.sim["days"]["2026-10-19"].update(pnl=0.0, trades=3)
+        self.save()
+        self.check(["BB"])
+        self.assertIn("3 operazioni oggi", self.sent[-1][1])
+        self.assertFalse(self.cmds)
 
     def test_failed_time_machine_never_quotes_old_odds(self):
         common.write_json("trader/timemachine.json", {"mc": {"p_target": 0.77, "p_stop": 0.11}})
-        common.write_json("trader/orders.json", {"orders": [{"qty": "8", "stop_loss_stop_price": "14.06",
-                                                             "take_profit_limit_price": "23.24"}]})
-        common.write_json("trader/state/risk.json", {"results": [{"verdict": "PASS"}]})
-        for code, expected in ((1, "Probabilità non disponibili"), (0, "target 77%")):
-            scheduler._run = lambda cmd, timeout=300: (code if "timemachine" in cmd[1] else 0, "")
-            self.old[1]("CSBR", common.parse_now(self.NOW))
-            self.assertIn("Ordine pronto", self.sent[-1][0])
-            self.assertIn(expected, self.sent[-1][1])
+        self.codes["timemachine.py"] = 1
+        self.check(["AA"])
+        self.assertIn("Probabilità non disponibili", self.sent[0][1])
+        self.codes.clear()
+        self.check(["BB"], "2026-10-19 10:28", bar="10:20")
+        self.assertIn("target 77%", self.sent[-1][1])
 
 
 class Push(unittest.TestCase):

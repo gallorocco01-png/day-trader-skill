@@ -36,31 +36,31 @@ def fresh(preset="ttp_day_disciplined"):
 
 
 class Challenge(unittest.TestCase):
-    def test_confirm_needs_the_word_and_a_risk_pass(self):
+    def test_confirm_needs_the_order_on_screen_and_a_risk_pass(self):
         rules, st = fresh()
         orders, risk = orders_and_risk()
         now = common.parse_now("2026-10-19 10:16")
         with self.assertRaises(propsim.SimError):
-            propsim.confirm(st, rules, orders, risk, 1, "si", {"price": 364.2}, now)
+            propsim.confirm(st, rules, orders, risk, 1, {"price": 364.2}, now, "another-order")
         blocked = dict(risk, results=[dict(risk["results"][0], verdict="BLOCK", reasons=["over the limit"])])
         with self.assertRaises(propsim.SimError):
-            propsim.confirm(st, rules, orders, blocked, 1, "CONFERMO", {"price": 364.2}, now)
-        pos = propsim.confirm(st, rules, orders, risk, 1, "CONFERMO", {"price": 364.2}, now)
+            propsim.confirm(st, rules, orders, blocked, 1, {"price": 364.2}, now)
+        pos = propsim.confirm(st, rules, orders, risk, 1, {"price": 364.2}, now)
         self.assertEqual((pos["symbol"], pos["qty"], pos["stop"], pos["target"]), ("TSLA", 8, 358.32, 370.04))
         with self.assertRaises(propsim.SimError):  # one yes covers one order, once
-            propsim.confirm(st, rules, orders, risk, 1, "CONFERMO", {"price": 364.2}, now)
+            propsim.confirm(st, rules, orders, risk, 1, {"price": 364.2}, now)
 
     def test_market_closed_refuses(self):
         rules, st = fresh()
         orders, risk = orders_and_risk()
         with self.assertRaises(propsim.SimError):
-            propsim.confirm(st, rules, orders, risk, 1, "CONFERMO", {"price": 364.2},
+            propsim.confirm(st, rules, orders, risk, 1, {"price": 364.2},
                             common.parse_now("2026-10-19 08:00"))
 
     def test_target_stop_and_flat_by(self):
         rules, st = fresh()
         orders, risk = orders_and_risk()
-        propsim.confirm(st, rules, orders, risk, 1, "CONFERMO", {"price": 364.2}, common.parse_now("2026-10-19 10:16"))
+        propsim.confirm(st, rules, orders, risk, 1, {"price": 364.2}, common.parse_now("2026-10-19 10:16"))
         propsim.tick(st, rules, {"TSLA": 365.0}, common.parse_now("2026-10-19 10:30"))
         self.assertEqual(len(st["positions"]), 1)
         closed = propsim.tick(st, rules, {"TSLA": 371.0}, common.parse_now("2026-10-19 10:45"))
@@ -71,7 +71,7 @@ class Challenge(unittest.TestCase):
     def test_flat_by_closes_before_the_bell(self):
         rules, st = fresh()
         orders, risk = orders_and_risk()
-        propsim.confirm(st, rules, orders, risk, 1, "CONFERMO", {"price": 364.2}, common.parse_now("2026-10-19 10:16"))
+        propsim.confirm(st, rules, orders, risk, 1, {"price": 364.2}, common.parse_now("2026-10-19 10:16"))
         closed = propsim.tick(st, rules, {"TSLA": 366.0}, common.parse_now("2026-10-19 15:55"))
         self.assertEqual(closed[0]["reason"], "fine giornata")
         self.assertEqual(st["positions"], [])
@@ -85,7 +85,7 @@ class Challenge(unittest.TestCase):
                 orders["orders"][0]["stop_loss_stop_price"] = "300"
                 fp = common.load("trader-risk", "check.py").fingerprint(orders["orders"][0])
                 risk["results"][0]["fingerprint"] = fp
-            propsim.confirm(st, rules, orders, risk, 1, "CONFERMO", {"price": 364.2}, common.parse_now("2026-10-19 10:16"))
+            propsim.confirm(st, rules, orders, risk, 1, {"price": 364.2}, common.parse_now("2026-10-19 10:16"))
             drop = 357.0 if preset != "classica" else 340.0
             propsim.tick(st, rules, {"TSLA": drop}, common.parse_now("2026-10-19 10:30"))
             self.assertEqual(st["status"], status, preset)
@@ -93,7 +93,7 @@ class Challenge(unittest.TestCase):
             if status == "attiva":
                 self.assertTrue(st["days"]["2026-10-19"]["paused"])
                 with self.assertRaises(propsim.SimError):
-                    propsim.confirm(st, rules, orders, dict(risk), 1, "CONFERMO", {"price": 364.2},
+                    propsim.confirm(st, rules, orders, dict(risk), 1, {"price": 364.2},
                                     common.parse_now("2026-10-19 11:00"))
 
     def test_passing_needs_target_positions_and_consistency(self):
@@ -281,7 +281,7 @@ class Server(unittest.TestCase):
     def test_password_and_cross_site_guard(self):
         self.assertEqual(self.req("/api/state", auth=None)[0], 401)
         self.assertEqual(self.req("/api/state", auth="wrong")[0], 401)
-        self.assertEqual(self.req("/api/sim/confirm", {"index": 1, "typed": "CONFERMO"}, header=False)[0], 403)
+        self.assertEqual(self.req("/api/sim/confirm", {"index": 1}, header=False)[0], 403)
         self.assertEqual(self.req("/")[0], 200)
 
     def test_login_page_sets_a_cookie_that_opens_the_app(self):
@@ -325,8 +325,9 @@ class Server(unittest.TestCase):
         code, st = self.req("/api/state")
         self.assertEqual(code, 200)
         self.assertTrue(st["sim"]["pending"][0]["can_confirm"])
-        self.assertEqual(self.req("/api/sim/confirm", {"index": 1, "typed": "ok"})[0], 400)
-        code, res = self.req("/api/sim/confirm", {"index": 1, "typed": "CONFERMO"})
+        self.assertEqual(self.req("/api/sim/confirm", {"index": 1, "fingerprint": "another-order"})[0], 400)
+        self.assertEqual(self.req("/api/sim/confirm", {"index": 1})[0], 400)  # which order was on screen?
+        code, res = self.req("/api/sim/confirm", {"index": 1, "fingerprint": st["sim"]["pending"][0]["fingerprint"]})
         self.assertEqual(code, 200, res)
         self.assertEqual(res["result"]["symbol"], "TSLA")
         code, st = self.req("/api/state")

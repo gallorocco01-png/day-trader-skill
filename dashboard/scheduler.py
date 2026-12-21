@@ -201,7 +201,7 @@ def autopilot(symbol, now):
     """An entry fired: prepare the whole order (plan, odds, size, risk check) and notify.
 
     It only writes the skills' files. Nothing is placed: the order waits on the
-    dashboard for a typed CONFERMO (simulation) or for you in your platform."""
+    dashboard for your tap on Conferma (simulation) or for you in your platform."""
     sim = common.read_json("trader/state/propsim.json")
     if sim:
         today = common.ny(now).date().isoformat()

@@ -7,7 +7,7 @@
 Run it in the folder that holds trader/ (the scheduler's folder). Standard
 library only. It reads the skills' files and the simulated challenge; the only
 things it can change are the simulated account (confirm or close a simulated
-position, after you type CONFERMO) and "run this job now". It has no broker
+position, after you tap Conferma) and "run this job now". It has no broker
 connection and cannot place a real order.
 
 Listening beyond 127.0.0.1 requires DASH_PASSWORD. The browser logs in on
@@ -293,8 +293,8 @@ def sim_action(kind, body):
                 raise propsim.SimError("non c'è un ordine %d" % idx)
             sym = cand["order"]["symbol"].upper()
             px, errors = propsim.quotes([sym], offline)
-            res = propsim.confirm(state, rules, orders_doc, risk_doc, idx, str(body.get("typed", "")).strip(),
-                                  {"price": px[sym]} if sym in px else None, now)
+            res = propsim.confirm(state, rules, orders_doc, risk_doc, idx,
+                                  {"price": px[sym]} if sym in px else None, now, str(body.get("fingerprint", "")))
         elif kind == "close":
             pid = int(body.get("id", 0))
             pos = next((p for p in state["positions"] if p["id"] == pid), None)

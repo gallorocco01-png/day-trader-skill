@@ -305,6 +305,30 @@ class ChartData(unittest.TestCase):
             shutil.rmtree(tmp)
 
 
+class LiveQuotes(unittest.TestCase):
+    def test_live_prices_and_open_profit(self):
+        import server
+        tmp = tempfile.mkdtemp()
+        try:
+            for pair, px in (("EURUSD", 1.1), ("GBPUSD", 1.27), ("USDJPY", 150.0), ("AUDUSD", 0.65), ("USDCAD", 1.35)):
+                with open(os.path.join(tmp, pair + ".json"), "w") as fh:
+                    json.dump({"chart": {"result": [{"meta": {"regularMarketPrice": px}}]}}, fh)
+            os.environ["DASH_OFFLINE_QUOTES_FX"] = tmp
+            server._quote_cache.update(t=0, doc=None)
+            doc = server.fx_quotes(UTC(2026, 12, 21, 9, 0))
+            self.assertEqual(doc["prices"]["EURUSD"], 1.1)
+            self.assertEqual(doc["errors"], {})
+            os.remove(os.path.join(tmp, "USDJPY.json"))
+            server._quote_cache.update(t=0, doc=None)
+            doc = server.fx_quotes(UTC(2026, 12, 21, 9, 0))
+            self.assertIn("USDJPY", doc["errors"])
+            self.assertIn("GBPUSD", doc["prices"])
+        finally:
+            os.environ.pop("DASH_OFFLINE_QUOTES_FX", None)
+            server._quote_cache.update(t=0, doc=None)
+            shutil.rmtree(tmp)
+
+
 class ForexHtml(unittest.TestCase):
     def test_forex_page_carries_its_own_manifest_in_the_html(self):
         import server

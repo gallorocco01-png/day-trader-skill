@@ -741,7 +741,7 @@ function renderForex() {
   const bdg = $("#b-fx"); bdg.hidden = !nPend; bdg.textContent = nPend;
   renderFxOrders();
   if (!F) {
-    h.innerHTML = `<h2>Forex automatico</h2><p class="empty">Parte da solo al primo controllo (ogni 5 minuti, da domenica sera a venerdì sera).</p>`;
+    h.innerHTML = `<h2>Forex automatico</h2><p class="empty">Parte da solo al primo controllo (ogni minuto, da domenica sera a venerdì sera).</p>`;
     ["#fx-pos", "#fx-news", "#fx-sig", "#fx-trades"].forEach((k) => $(k).innerHTML = ""); return;
   }
   const s = F.summary, r = F.rules, day = F.today || {};
@@ -762,7 +762,7 @@ function renderForex() {
     <div class="note">Come su MT5: ogni segnale diventa un ordine che aspetta il tuo <b>Autorizza</b> (${r.order_valid_min} minuti), poi stop, target e uscite sono automatici. Soldi finti: nessun broker collegato. Rischio ${r.risk_per_trade_pct} % a operazione, massimo ${r.max_open} posizioni insieme, entrate ${esc(r.trade_from)}-${esc(r.trade_to)}, tutto chiuso alle ${esc(r.flat_at)} (ora italiana). Ultimo controllo ${ago(F.checked)}.</div>`;
   $("#fx-toggle").onclick = async (ev) => { ev.target.disabled = true; try { await post("/api/forex/pause", {on: s.enabled}); await refresh(); } catch (e) { ev.target.disabled = false; $("#fx-hero .note").innerHTML = `<span class="err">${esc(e.message)}</span>`; } };
   $("#fx-pos").innerHTML = `<h2>Posizioni aperte</h2>` + (F.positions.length ? `<div class="scroll"><table><tr><th>Coppia</th><th>Lato</th><th class="n">Lotti</th><th class="n">Entrata</th><th class="n">Stop</th><th class="n">Target</th><th class="n">Adesso</th></tr>
-    ${F.positions.map((p) => { const v = F.pnl_open[p.id]; return `<tr data-chart='${chartAttr({src: "fx", symbol: p.pair, title: p.pair + " · posizione aperta", side: p.side, entry: p.entry, lines: chartLines(p)})}'><td class="sym">${esc(p.pair)}<div class="muted small">${esc(STRAT[p.strategy] || p.strategy)}</div></td><td>${p.side === "long" ? "compra ↑" : "vende ↓"}</td><td class="n">${p.lots}</td><td class="n">${fxPx(p.entry, p.pair)}</td><td class="n">${fxPx(p.stop, p.pair)}</td><td class="n">${fxPx(p.target, p.pair)}</td><td class="n ${cls(v)}" style="font-weight:600">${usd(v, true)}</td></tr>`; }).join("")}</table></div>`
+    ${F.positions.map((p) => { const v = F.pnl_open[p.id]; return `<tr data-chart='${chartAttr({src: "fx", symbol: p.pair, title: p.pair + " · posizione aperta", side: p.side, entry: p.entry, lines: chartLines(p)})}'><td class="sym">${esc(p.pair)}<div class="muted small">${esc(STRAT[p.strategy] || p.strategy)}</div></td><td>${p.side === "long" ? "compra ↑" : "vende ↓"}</td><td class="n">${p.lots}</td><td class="n">${fxPx(p.entry, p.pair)}</td><td class="n">${fxPx(p.stop, p.pair)}</td><td class="n">${fxPx(p.target, p.pair)}</td><td class="n ${cls(v)}" data-lpnl="${p.id}" style="font-weight:600">${usd(v, true)}</td></tr>`; }).join("")}</table></div>`
     : `<p class="empty">Nessuna posizione aperta.</p>`);
   const now = Date.now(), blockMs = r.news_block_min * 60e3;
   $("#fx-news").innerHTML = `<div class="head"><h2>Calendario notizie</h2><span class="muted small">aggiornato ${ago(F.calendar_fetched)}</span></div>
@@ -775,7 +775,7 @@ function renderForex() {
   $("#fx-sig").innerHTML = `<h2>Cosa sta guardando adesso</h2><div class="scroll"><table><tr><th>Coppia</th><th class="n">Prezzo</th><th>A · trend</th><th>B · apertura Londra</th></tr>
     ${pairs.map((p) => { const g = F.signals[p] || {}, a = g.trend || {}, b = g.london || {};
       const st = (x) => x.off ? `<span class="muted">non usata questa settimana</span>` : x.status === "segnale" ? `<b class="up">segnale ${x.side === "long" ? "acquisto" : "vendita"}</b>` : esc(x.status || "–");
-      return `<tr><td class="sym">${esc(p)}</td><td class="n">${fxPx(g.price, p)}</td>
+      return `<tr><td class="sym">${esc(p)}</td><td class="n lp" data-lp="${esc(p)}">${fxPx(g.price, p)}</td>
         <td>${st(a)}${a.trend ? `<div class="muted small">tendenza ${esc(a.trend)}${a.atr_pips != null ? " · movimento medio " + fmt(a.atr_pips, 1) + " pip" : ""}</div>` : ""}</td>
         <td>${st(b)}${b.range_pips != null ? `<div class="muted small">range notte ${fmt(b.range_pips, 0)} pip</div>` : ""}</td></tr>`; }).join("")}</table></div>`;
   const dy = F.diary, drow = (k, v) => `<tr><td>${esc(STRAT[k] || k)}</td><td class="n">${v.trades}</td><td class="n">${v.win_rate == null ? "–" : v.win_rate + " %"}</td><td class="n ${cls(v.pnl)}" style="font-weight:600">${usd(v.pnl, true)}</td></tr>`;
@@ -791,6 +791,31 @@ function renderForex() {
       <td>${esc({target: "🎯 target", stop: "🛑 stop", "fine giornata": "🕓 fine giornata", limite: "⛔ limite"}[t.reason] || ("📰 " + t.reason))}</td><td class="n ${cls(t.pips)}">${fmt(t.pips, 1)}</td><td class="n ${cls(t.pnl)}" style="font-weight:600">${usd(t.pnl, true)}</td></tr>`).join("")}</table></div>`
     : `<p class="empty">Ancora nessuna operazione.</p>`);
 }
+
+// live prices: a light request every 2 seconds, only in the forex app, only while the page is visible
+const LIVE = {last: {}, bad: 0};
+async function liveTick() {
+  if (!FX_APP || document.hidden) return;
+  try {
+    const r = await fetch("/api/fxquotes", {credentials: "same-origin"});
+    if (r.status === 401) return;
+    const q = await r.json();
+    if (!q.prices) throw new Error(q.error || "no prices");
+    LIVE.bad = 0;
+    document.querySelectorAll("[data-lp]").forEach((el) => {
+      const p = el.dataset.lp, x = q.prices[p]; if (x == null) return;
+      const was = LIVE.last[p]; el.textContent = fxPx(x, p);
+      if (was != null && x !== was) { el.style.color = x > was ? "var(--good)" : "var(--crit-text)"; clearTimeout(el._t); el._t = setTimeout(() => el.style.color = "", 700); }
+      LIVE.last[p] = x;
+    });
+    document.querySelectorAll("[data-lpnl]").forEach((el) => {
+      const v = q.pnl_open[el.dataset.lpnl]; if (v == null) return;
+      el.textContent = usd(v, true); el.className = "n " + cls(v);
+    });
+    $("#updated").textContent = "prezzi in diretta " + new Date().toLocaleTimeString("it-IT");
+  } catch (e) { if (++LIVE.bad === 3) $("#updated").textContent = "prezzi in diretta non disponibili"; }
+}
+if (FX_APP) setInterval(liveTick, 2000);
 
 function renderHeader() {
   const m = D.market;

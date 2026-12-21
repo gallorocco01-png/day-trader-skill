@@ -247,6 +247,41 @@ class PracticeTrade(unittest.TestCase):
             fx.make_test_order(self.t0, self.data, notify=False)
 
 
+class Diary(unittest.TestCase):
+    def test_context_excursions_and_report(self):
+        rules = fx.load_rules("/nonexistent")
+        now = UTC(2026, 12, 21, 9, 0)                          # 10:00 Rome
+        state = fx.new_state(rules, now)
+        cal = {"events": [{"utc": "2026-12-21T12:30:00Z", "cur": "USD", "title": "CPI m/m", "impact": "High"}]}
+        sig = {"status": "segnale", "side": "long", "stop_dist": 0.0020, "trend": "rialzo", "atr_pips": 12.0}
+        ctx = fx.build_context(sig, "EURUSD", cal, now, rules)
+        self.assertEqual((ctx["rome_time"], ctx["trend"], ctx["next_news"], ctx["next_news_min"]),
+                         ("10:00", "rialzo", "USD CPI m/m", 210))
+        self.assertNotIn("stop_dist", ctx)
+        pos = fx.enter(state, rules, "EURUSD", "trend", sig, 1.1000, now, context=ctx)
+        # goes 15 pips in favour, then back through the stop
+        b = [{"t": now + datetime.timedelta(minutes=5), "o": 1.1008, "h": 1.1025, "l": 1.1008, "c": 1.1020},
+             {"t": now + datetime.timedelta(minutes=10), "o": 1.1020, "h": 1.1020, "l": 1.0970, "c": 1.0975}]
+        closed = fx.manage(state, rules, {"EURUSD": b}, {"events": []}, now + datetime.timedelta(minutes=12))
+        t = closed[0]
+        self.assertEqual((t["reason"], t["context"]["trend"]), ("stop", "rialzo"))
+        self.assertGreaterEqual(t["mfe_pips"], 14)
+        self.assertGreaterEqual(t["mae_pips"], 20)
+        rep = fx.diary(state, rules)
+        self.assertEqual((rep["trades"], rep["by_strategy"]["trend"]["trades"], rep["by_pair"]["EURUSD"]["wins"]), (1, 1, 0))
+        self.assertEqual(rep["by_hour"]["10:00"]["trades"], 1)
+        self.assertIn("troppo poche", rep["caveat"])
+        self.assertEqual(rep["stops"], {"count": 1, "after_half_way_to_target": 1})
+        text = fx.format_diary(rep)
+        self.assertIn("Diario forex simulato: 1 operazioni chiuse", text)
+        self.assertIn("EURUSD", text)
+
+    def test_empty_report_does_not_crash(self):
+        rules = fx.load_rules("/nonexistent")
+        text = fx.format_diary(fx.diary(fx.new_state(rules, UTC(2026, 12, 21)), rules))
+        self.assertIn("0 operazioni", text)
+
+
 class ChartData(unittest.TestCase):
     def test_chart_bars_validates_symbols_and_reads_bars(self):
         import server

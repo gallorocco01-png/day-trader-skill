@@ -154,3 +154,12 @@ In tutte e due le app, toccando una posizione aperta, un ordine da autorizzare
 o un'operazione chiusa (o il pulsante **📈 Grafico**) si apre il grafico a
 candele da 5 minuti con entrata, stop, target e uscita. Si aggiorna ogni 15
 secondi; i prezzi sono quelli gratuiti e ritardati di Yahoo.
+
+## Diario delle operazioni forex
+
+Ogni operazione salva con sé il contesto del segnale (ora, tendenza o range,
+notizia più vicina e a quanti minuti), il massimo movimento a favore e contro
+(`mfe_pips`, `mae_pips`) e come è finita. Nella scheda Forex, sotto le
+operazioni chiuse, c'è "Diario: cosa stiamo imparando"; da riga di comando:
+`forexsim.py report` (o `report --json`). Con meno di 20 operazioni sono solo
+indizi. Nessuna regola cambia da sola: le modifiche si decidono insieme.

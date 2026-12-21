@@ -28,6 +28,7 @@ mid prices plus a fixed spread and commission).
     python3 dashboard/forexsim.py approve --id 3    # authorize a waiting order
     python3 dashboard/forexsim.py reject --id 3
     python3 dashboard/forexsim.py test              # a practice order: same buttons, doesn't count
+    python3 dashboard/forexsim.py report            # the trade diary: what worked and what did not
     python3 dashboard/forexsim.py pause | resume
     python3 dashboard/forexsim.py reset             # archive and start over
 
@@ -460,6 +461,10 @@ def manage(state, rules, bars_by_pair, cal, now):
             done = (lastbars[-1]["c"], "prova finita") if lastbars else None
         for b in ([] if done else bars):
             long_ = pos["side"] == "long"
+            up = (b["h"] - pos["entry"]) if long_ else (pos["entry"] - b["l"])      # best move in our favour
+            down = (pos["entry"] - b["l"]) if long_ else (b["h"] - pos["entry"])    # worst move against us
+            pos["mfe_pips"] = round(max(pos.get("mfe_pips", 0.0), up / pip(pos["pair"])), 1)
+            pos["mae_pips"] = round(max(pos.get("mae_pips", 0.0), down / pip(pos["pair"])), 1)
             hit_stop = b["l"] <= pos["stop"] if long_ else b["h"] >= pos["stop"]
             hit_tgt = b["h"] >= pos["target"] if long_ else b["l"] <= pos["target"]
             if hit_stop:   # both in one bar: assume the worse one
@@ -484,7 +489,26 @@ def manage(state, rules, bars_by_pair, cal, now):
     return closed
 
 
-def enter(state, rules, pair, strat, sig, price, now, test=False):
+def build_context(sig, pair, cal, now, rules):
+    """What the strategy saw when it fired, saved with the trade for the weekly review."""
+    ctx = {"rome_time": rome(now).strftime("%H:%M"), "weekday": rome(now).strftime("%a"),
+           "spread_pips": round(spread(pair, rules) / pip(pair), 2)}
+    for k, v in (sig or {}).items():
+        if k not in ("status", "side", "stop_dist", "bar", "off"):
+            ctx[k] = v
+    if cal:   # the next big release on either currency, and how far away it was
+        curs = {pair[:3], pair[3:]}
+        nxt = [(datetime.datetime.strptime(e["utc"], "%Y-%m-%dT%H:%M:%SZ"), e) for e in cal.get("events", [])
+               if e["cur"] in curs and e["impact"] in rules["news_impacts"]]
+        nxt = [(t, e) for t, e in nxt if t >= now]
+        if nxt:
+            t, e = min(nxt, key=lambda x: x[0])
+            ctx["next_news"] = "%s %s" % (e["cur"], e["title"])
+            ctx["next_news_min"] = int((t - now).total_seconds() // 60)
+    return ctx
+
+
+def enter(state, rules, pair, strat, sig, price, now, test=False, context=None):
     sp = spread(pair, rules)
     entry = price + sp if sig["side"] == "long" else price - sp   # the spread is paid on the way in
     dist = sig["stop_dist"] + sp
@@ -497,7 +521,7 @@ def enter(state, rules, pair, strat, sig, price, now, test=False):
     pos = {"id": state["next_id"], "pair": pair, "strategy": strat, "side": sig["side"], "units": units,
            "lots": round(units / 100000, 2), "entry": round(entry, dec), "stop": round(entry - sgn * dist, dec),
            "target": round(entry + sgn * 2 * dist, dec), "risk_usd": _r2(risk), "opened_at": common.iso_z(now),
-           "checked": common.iso_z(now)}
+           "checked": common.iso_z(now), "mfe_pips": 0.0, "mae_pips": 0.0, "context": context or {}}
     state["next_id"] += 1
     state["positions"].append(pos)
     if test:
@@ -548,6 +572,7 @@ def make_order(state, rules, pair, strat, sig, price, now, test=False):
         return None
     sgn, dec = (1 if sig["side"] == "long" else -1), (3 if pair.endswith("JPY") else 5)
     o = {"id": state.setdefault("next_order", 1), "pair": pair, "strategy": strat, "side": sig["side"],
+         "context": build_context(sig, pair, (state.get("calendar") or {}), now, rules) if not test else {},
          "stop_dist": sig["stop_dist"], "price": round(price, dec), "lots": round(units / 100000, 2),
          "sl": round(entry - sgn * dist, dec), "tp": round(entry + sgn * 2 * dist, dec),
          "risk_usd": _r2(risk), "created": common.iso_z(now), "test": bool(test),
@@ -591,7 +616,7 @@ def approve(state, rules, order_id, price, now, cal=None):
     if not price:
         raise FxError("non ho il prezzo di %s adesso: riprova tra un minuto" % o["pair"])
     pos = enter(state, rules, o["pair"], o["strategy"], {"side": o["side"], "stop_dist": o["stop_dist"]}, price, now,
-                test=bool(o.get("test")))
+                test=bool(o.get("test")), context=o.get("context"))
     if not pos:
         _log_order(state, o, now, "non eseguito: stop troppo largo per il rischio")
         raise FxError("lo stop è troppo largo per il rischio consentito")
@@ -666,7 +691,8 @@ def tick(state, rules, bars_by_pair, cal, now, errors=()):
                 if o:
                     out["pending"].append(o)
                 continue
-            pos = enter(state, rules, pair, strat, sig, last[pair], now)
+            pos = enter(state, rules, pair, strat, sig, last[pair], now,
+                        context=build_context(sig, pair, cal, now, rules))
             if pos:
                 out["opened"].append(pos)
     state["checked"] = common.iso_z(now)
@@ -740,6 +766,69 @@ def make_test_order(now, offline=None, pair="EURUSD", notify=True):
     return o
 
 
+def _bucket(rows, keyf):
+    out = {}
+    for t in rows:
+        out.setdefault(keyf(t), []).append(t)
+    return out
+
+
+def _line(rows):
+    w = [t for t in rows if t["pnl"] > 0]
+    return {"trades": len(rows), "wins": len(w), "pnl": _r2(sum(t["pnl"] for t in rows)),
+            "win_rate": round(len(w) / len(rows) * 100) if rows else None}
+
+
+def diary(state, rules):
+    """The weekly review: results by strategy, pair, entry hour and way of closing, plus what the stops cost."""
+    rows = state["closed"]
+    rep = {"trades": len(rows), "total": _line(rows), "caveat": None}
+    if len(rows) < 20:
+        rep["caveat"] = ("solo %d operazioni: troppo poche per trarre conclusioni, sono solo indizi" % len(rows))
+    rep["by_strategy"] = {k: _line(v) for k, v in _bucket(rows, lambda t: t["strategy"]).items()}
+    rep["by_pair"] = {k: _line(v) for k, v in _bucket(rows, lambda t: t["pair"]).items()}
+    rep["by_hour"] = {k: _line(v) for k, v in sorted(_bucket(
+        rows, lambda t: (t.get("context") or {}).get("rome_time", rome(datetime.datetime.strptime(
+            t["opened_at"], "%Y-%m-%dT%H:%M:%SZ")).strftime("%H:%M"))[:2] + ":00").items())}
+    rep["by_close"] = {k: _line(v) for k, v in _bucket(
+        rows, lambda t: "notizia" if t["reason"].startswith("notizia") else t["reason"]).items()}
+    stops = [t for t in rows if t["reason"] == "stop"]
+    # a stop that had first gone more than half way to the target: the idea was right, the exit not
+    near = [t for t in stops if t.get("mfe_pips") and abs(t["target"] - t["entry"]) / pip(t["pair"]) > 0
+            and t["mfe_pips"] >= 0.5 * abs(t["target"] - t["entry"]) / pip(t["pair"])]
+    rep["stops"] = {"count": len(stops), "after_half_way_to_target": len(near)}
+    rep["avg_mfe_pips"] = round(sum(t.get("mfe_pips", 0) for t in rows) / len(rows), 1) if rows else None
+    rep["avg_mae_pips"] = round(sum(t.get("mae_pips", 0) for t in rows) / len(rows), 1) if rows else None
+    rep["orders"] = {"authorized": sum(1 for o in state.get("orders_log", []) if o["outcome"] == "autorizzato"),
+                     "rejected": sum(1 for o in state.get("orders_log", []) if o["outcome"] == "rifiutato"),
+                     "expired": sum(1 for o in state.get("orders_log", []) if o["outcome"] == "scaduto"),
+                     "not_executed": sum(1 for o in state.get("orders_log", []) if o["outcome"].startswith("non eseguito"))}
+    return rep
+
+
+def format_diary(rep):
+    def row(name, v):
+        return "  %-18s %2d operazioni, %s in guadagno, %+.2f $" % (
+            name, v["trades"], "%d %%" % v["win_rate"] if v["win_rate"] is not None else "–", v["pnl"])
+    out = ["Diario forex simulato: %d operazioni chiuse, %+.2f $" % (rep["trades"], rep["total"]["pnl"])]
+    if rep["caveat"]:
+        out.append("ATTENZIONE: " + rep["caveat"])
+    for title, key in (("Per strategia", "by_strategy"), ("Per coppia", "by_pair"), ("Per ora di entrata (Roma)", "by_hour"),
+                       ("Come sono finite", "by_close")):
+        if rep[key]:
+            out.append(title + ":")
+            out += [row(k, v) for k, v in rep[key].items()]
+    st = rep["stops"]
+    out.append("Stop toccati: %d, di cui %d dopo essere andati oltre metà strada verso il target" % (
+        st["count"], st["after_half_way_to_target"]))
+    if rep["avg_mfe_pips"] is not None:
+        out.append("Movimento medio a favore: %s pip, contro: %s pip" % (rep["avg_mfe_pips"], rep["avg_mae_pips"]))
+    o = rep["orders"]
+    out.append("Ordini: %d autorizzati, %d rifiutati, %d scaduti, %d non eseguiti" % (
+        o["authorized"], o["rejected"], o["expired"], o["not_executed"]))
+    return "\n".join(out)
+
+
 def authorize(order_id, yes, now, offline=None):
     """Autorizza / Rifiuta from the dashboard or the command line (fetches a fresh price first)."""
     rules = load_rules()
@@ -762,7 +851,7 @@ def authorize(order_id, yes, now, offline=None):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Automatic forex paper trading with a news filter.")
-    ap.add_argument("cmd", choices=["tick", "status", "pause", "resume", "reset", "approve", "reject", "test"])
+    ap.add_argument("cmd", choices=["tick", "status", "pause", "resume", "reset", "approve", "reject", "test", "report"])
     ap.add_argument("--id", type=int)
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--now", help="ISO time (UTC if no offset) for tests")
@@ -775,6 +864,10 @@ def main(argv=None):
     rules = load_rules()
     if a.cmd == "tick":
         doc = run_tick(now, a.offline)
+    elif a.cmd == "report":
+        rep = diary(load_state(rules, now), rules)
+        print(json.dumps(rep, indent=2, ensure_ascii=False) if a.json else format_diary(rep))
+        return 0
     elif a.cmd == "test":
         try:
             o = make_test_order(now, a.offline)

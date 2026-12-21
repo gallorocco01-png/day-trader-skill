@@ -181,6 +181,7 @@ pre { white-space: pre-wrap; font-size: 11.5px; color: var(--ink2); margin: 4px 
     <div class="cols2"><div class="card" id="fx-pos"></div><div class="card" id="fx-news"></div></div>
     <div class="card" id="fx-sig"></div>
     <div class="card" id="fx-trades"></div>
+    <div class="card" id="fx-diary"></div>
   </div>
   <div class="view" id="v-notizie">
     <div class="cols2"><div class="card" id="news"></div><div class="card" id="alerts"></div></div>
@@ -777,6 +778,13 @@ function renderForex() {
       return `<tr><td class="sym">${esc(p)}</td><td class="n">${fxPx(g.price, p)}</td>
         <td>${st(a)}${a.trend ? `<div class="muted small">tendenza ${esc(a.trend)}${a.atr_pips != null ? " · movimento medio " + fmt(a.atr_pips, 1) + " pip" : ""}</div>` : ""}</td>
         <td>${st(b)}${b.range_pips != null ? `<div class="muted small">range notte ${fmt(b.range_pips, 0)} pip</div>` : ""}</td></tr>`; }).join("")}</table></div>`;
+  const dy = F.diary, drow = (k, v) => `<tr><td>${esc(STRAT[k] || k)}</td><td class="n">${v.trades}</td><td class="n">${v.win_rate == null ? "–" : v.win_rate + " %"}</td><td class="n ${cls(v.pnl)}" style="font-weight:600">${usd(v.pnl, true)}</td></tr>`;
+  const dtab = (title, o) => Object.keys(o).length ? `<h3 style="font-size:13px;margin:14px 0 4px">${title}</h3><table><tr><th></th><th class="n">Operazioni</th><th class="n">In guadagno</th><th class="n">Risultato</th></tr>${Object.entries(o).map(([k, v]) => drow(k, v)).join("")}</table>` : "";
+  $("#fx-diary").innerHTML = `<h2>Diario: cosa stiamo imparando</h2>` + (dy.trades ? `
+    ${dy.caveat ? `<p class="note" style="margin-top:0">⚠️ ${esc(dy.caveat)}.</p>` : ""}
+    ${dtab("Per strategia", dy.by_strategy)}${dtab("Per coppia", dy.by_pair)}${dtab("Come sono finite", dy.by_close)}
+    <p class="muted small">Stop toccati: ${dy.stops.count}, di cui ${dy.stops.after_half_way_to_target} dopo essere andati oltre metà strada verso il target. Ordini: ${dy.orders.authorized} autorizzati, ${dy.orders.rejected} rifiutati, ${dy.orders.expired} scaduti.</p>`
+    : `<p class="empty">Il diario si riempie con le prime operazioni chiuse.</p>`);
   const c = F.closed;
   $("#fx-trades").innerHTML = `<h2>Operazioni chiuse</h2>` + (c.length ? `<div class="scroll"><table><tr><th>Data</th><th>Coppia</th><th>Strategia</th><th>Lato</th><th class="n">Entrata</th><th class="n">Uscita</th><th>Come è finita</th><th class="n">Pip</th><th class="n">Risultato</th></tr>
     ${c.map((t) => `<tr data-chart='${chartAttr({src: "fx", symbol: t.pair, title: t.pair + " · operazione chiusa", side: t.side, entry: t.entry, lines: chartLines(t)})}'><td>${itDate(t.closed_at)} ${itTime(t.closed_at)}</td><td class="sym">${esc(t.pair)}</td><td>${esc(STRAT[t.strategy] || t.strategy)}</td><td>${t.side === "long" ? "compra" : "vende"}</td><td class="n">${fxPx(t.entry, t.pair)}</td><td class="n">${fxPx(t.exit, t.pair)}</td>

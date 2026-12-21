@@ -793,7 +793,34 @@ function renderForex() {
 }
 
 // live prices: a light request every 2 seconds, only in the forex app, only while the page is visible
-const LIVE = {last: {}, bad: 0};
+const LIVE = {last: {}, hist: {}, bad: 0, q: null};
+// Yahoo prices are noisy (two servers can answer with slightly different quotes), so the screen shows the
+// middle value of the last 5 readings: single odd readings never reach the screen
+function liveSmooth(p, x, again) {
+  const h = (LIVE.hist[p] = again ? (LIVE.hist[p] || [x]) : (LIVE.hist[p] || []).concat(x).slice(-5));
+  return [...h].sort((a, b) => a - b)[h.length >> 1];
+}
+function liveShow(q, again) {
+  const sm = {};
+  document.querySelectorAll("[data-lp]").forEach((el) => {
+    const p = el.dataset.lp; if (q.prices[p] == null) return;
+    const x = sm[p] != null ? sm[p] : (sm[p] = liveSmooth(p, q.prices[p], again)), was = LIVE.last[p];
+    el.textContent = fxPx(x, p);
+    if (was != null && x !== was) { el.style.color = x > was ? "var(--good)" : "var(--crit-text)"; clearTimeout(el._t); el._t = setTimeout(() => el.style.color = "", 700); }
+  });
+  Object.assign(LIVE.last, sm);
+  document.querySelectorAll("[data-lpnl]").forEach((el) => {
+    const pos = (D.forex ? D.forex.positions : []).find((x) => String(x.id) === el.dataset.lpnl);
+    if (!pos) return;
+    if (sm[pos.pair] == null) sm[pos.pair] = liveSmooth(pos.pair, q.prices[pos.pair], again);
+    const x = sm[pos.pair], v = q.pnl_open[el.dataset.lpnl];
+    if (v == null || x == null || q.prices[pos.pair] == null) return;
+    // profit from the smoothed price: same ratio as the server's number for the raw price
+    const raw = q.prices[pos.pair], d0 = (pos.side === "long" ? 1 : -1) * (raw - pos.entry), d1 = (pos.side === "long" ? 1 : -1) * (x - pos.entry);
+    const pv = Math.abs(d0) > 1e-9 ? v * d1 / d0 : (pos.units ? 0 : v);
+    el.textContent = usd(pv, true); el.className = "n " + cls(pv);
+  });
+}
 async function liveTick() {
   if (!FX_APP || document.hidden) return;
   try {
@@ -801,17 +828,8 @@ async function liveTick() {
     if (r.status === 401) return;
     const q = await r.json();
     if (!q.prices) throw new Error(q.error || "no prices");
-    LIVE.bad = 0;
-    document.querySelectorAll("[data-lp]").forEach((el) => {
-      const p = el.dataset.lp, x = q.prices[p]; if (x == null) return;
-      const was = LIVE.last[p]; el.textContent = fxPx(x, p);
-      if (was != null && x !== was) { el.style.color = x > was ? "var(--good)" : "var(--crit-text)"; clearTimeout(el._t); el._t = setTimeout(() => el.style.color = "", 700); }
-      LIVE.last[p] = x;
-    });
-    document.querySelectorAll("[data-lpnl]").forEach((el) => {
-      const v = q.pnl_open[el.dataset.lpnl]; if (v == null) return;
-      el.textContent = usd(v, true); el.className = "n " + cls(v);
-    });
+    LIVE.bad = 0; LIVE.q = q;
+    liveShow(q);
     $("#updated").textContent = "prezzi in diretta " + new Date().toLocaleTimeString("it-IT");
   } catch (e) { if (++LIVE.bad === 3) $("#updated").textContent = "prezzi in diretta non disponibili"; }
 }
@@ -826,7 +844,7 @@ function renderHeader() {
 
 function renderAll() {
   const focused = document.activeElement && document.activeElement.matches("input[data-idx]") ? document.activeElement.dataset.idx : null;
-  renderHeader(); renderHero(); renderTodo(); renderRules(); drawEquity(); renderSignals(); renderResults(); renderForex(); renderNews(); renderSystem(); renderNotif();
+  renderHeader(); renderHero(); renderTodo(); renderRules(); drawEquity(); renderSignals(); renderResults(); renderForex(); if (FX_APP && LIVE.q) liveShow(LIVE.q, true); renderNews(); renderSystem(); renderNotif();
   if (focused) { const i = document.querySelector(`input[data-idx="${focused}"]`); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }
 }
 

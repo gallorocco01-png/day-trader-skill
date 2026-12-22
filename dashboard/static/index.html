@@ -217,7 +217,6 @@ function ago(iso) {
   if (s < 172800) return Math.round(s / 3600) + " ore fa"; return Math.round(s / 86400) + " giorni fa";
 }
 let D = null, busy = false, eqRange = "tutto";
-const typed = {};
 
 async function post(url, body) {
   const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json", "X-Trader-Dashboard": "1"}, body: JSON.stringify(body)});
@@ -411,8 +410,7 @@ function ticketHtml(c) {
       <div><div class="k">Rischio massimo</div><div class="v">${usd(p.max_loss)}</div></div>
       <div><div class="k">Chiudi entro</div><div class="v">${esc(p.flat_by || "15:55")} NY</div></div></div>
     <div class="row"><button data-chart='${chartAttr({src: "stock", symbol: o.symbol, title: o.symbol + " · ordine da confermare", lines: chartLines({stop, target})})}'>📈 Grafico</button><button data-copy="Compra ${esc(o.qty)} ${esc(o.symbol)} a mercato, stop ${esc(stop)}, target ${esc(target)}">Copia ordine</button>
-      <input type="text" placeholder="scrivi CONFERMO" data-idx="${c.index}" value="${esc(typed[c.index] || "")}" autocomplete="off">
-      <button class="primary" data-confirm="${c.index}">Registra nella simulazione</button></div>
+      <button class="primary" data-confirm="${c.index}" data-fp="${esc(c.fingerprint)}">Conferma</button></div>
     <div class="note" id="pm${c.index}">Sul conto vero inserisci lo stesso ordine a mano in TraderEvolution.</div></div>`;
 }
 
@@ -438,7 +436,7 @@ function renderTodo() {
     big = s.status === "superata" ? "Complimenti, la simulazione è superata" : "La simulazione è finita";
     body = "Puoi ricominciarla: vedi Sistema, Regole della sfida."; }
   else if (ready.length) { icon = "⚡"; ic = "i-warn"; big = `C'è un segnale da eseguire: ${esc(ready[0].order.symbol)}`;
-    body = "Inseriscilo subito, prima che il prezzo si allontani." + ready.map(ticketHtml).join(""); }
+    body = "Inseriscilo subito, prima che il prezzo si allontani." + ready.map(ticketHtml).join("") + pos.map(positionHtml).join(""); }
   else if (pos.length) { icon = "⏳"; big = `Hai ${pos.length} posizion${pos.length === 1 ? "e aperta" : "i aperte"}: lascia lavorare stop e target`;
     body = pos.map(positionHtml).join(""); }
   else if (s && s.day_paused) { icon = "🛑"; ic = "i-ko"; big = "Limite di perdita di oggi raggiunto"; body = "Niente più operazioni oggi: si riparte domani."; }
@@ -451,15 +449,13 @@ function renderTodo() {
 }
 
 function bindTickets(root) {
-  root.querySelectorAll("input[data-idx]").forEach((i) => i.addEventListener("input", () => { typed[i.dataset.idx] = i.value; }));
   root.querySelectorAll("button[data-copy]").forEach((b) => b.onclick = async () => {
     try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = "Copiato ✓"; } catch (e) { b.textContent = "Copia non riuscita"; }
   });
   root.querySelectorAll("button[data-confirm]").forEach((b) => b.onclick = async () => {
-    const idx = +b.dataset.confirm, t = (typed[idx] || "").trim(), m = $("#pm" + idx);
-    if (t !== "CONFERMO") { m.innerHTML = `<span class="err">Scrivi esattamente CONFERMO.</span>`; return; }
+    const idx = +b.dataset.confirm, m = $("#pm" + idx);
     b.disabled = true; busy = true;
-    try { const r = await post("/api/sim/confirm", {index: idx, typed: t}); delete typed[idx]; m.textContent = `Registrata a ${fmt(r.result.entry)}.`; await refresh(); }
+    try { const r = await post("/api/sim/confirm", {index: idx, fingerprint: b.dataset.fp}); m.textContent = `Registrata a ${fmt(r.result.entry)}.`; await refresh(); }
     catch (e) { m.innerHTML = `<span class="err">${esc(e.message)}</span>`; b.disabled = false; }
     busy = false;
   });

@@ -25,8 +25,11 @@ target…". Notifiche anche per gli avvisi di prezzo e le posizioni chiuse.
 - **Non è collegata a nessun broker e non può mandare ordini veri.** Per la
   sfida Trade The Pool l'ordine lo inserisci tu in TraderEvolution: la
   valutazione deve essere manuale.
-- Gli ordini della simulazione partono solo se scrivi `CONFERMO` sull'ordine,
+- Gli ordini della simulazione partono solo se premi **Conferma** sull'ordine,
   e solo se trader-risk lo ha passato oggi, a mercato aperto.
+- Al massimo **2 posizioni aperte insieme** e 3 operazioni al giorno (`max_open` e
+  `max_trades_per_day` in `trader/propfirm.json`). Con una posizione già aperta,
+  la seconda rischia la metà.
 - I prezzi sono quelli gratuiti e ritardati di Yahoo: l'esito simulato è
   un'approssimazione.
 

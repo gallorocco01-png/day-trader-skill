@@ -4,13 +4,13 @@
 A paper account with a prop firm's rules: profit target, max loss, a daily
 loss pause, a minimum number of positions, a consistency rule and no
 overnight holds. The trades come from the skills: trader-budget writes the
-order, trader-risk passes it, and you confirm it here by typing CONFERMO.
+order, trader-risk passes it, and you confirm it with a tap on Conferma.
 Nothing is ever sent to a broker. Quotes are the same free, delayed Yahoo
 quotes trader-alerts uses, so fills are approximate.
 
     python3 dashboard/propsim.py init --preset ttp_day_disciplined
     python3 dashboard/propsim.py status
-    python3 dashboard/propsim.py confirm --index 1 --type CONFERMO
+    python3 dashboard/propsim.py confirm --index 1
     python3 dashboard/propsim.py tick                # stop, target, flat-by, rules
     python3 dashboard/propsim.py close --id 3        # close one position at the last quote
     python3 dashboard/propsim.py reset               # archive and start over
@@ -31,7 +31,9 @@ import common  # noqa: E402
 
 RULES_PATH = "trader/propfirm.json"
 STATE_PATH = "trader/state/propsim.json"
-CONFIRM_WORD = "CONFERMO"
+
+MAX_OPEN = 2     # positions open at the same time, as in the Forex simulation
+MAX_TRADES = 3   # new positions a day
 
 PRESETS = {
     "ttp_day_disciplined": {
@@ -201,6 +203,31 @@ def _close(state, pos, price, now, reason, slip_pct):
     return trade
 
 
+def slot_reason(state, rules, day):
+    """Why no new position can open now ("" when one can). Both limits can be set in trader/propfirm.json."""
+    row = state.get("days", {}).get(day) or {}
+    if state["status"] != "attiva":
+        return "la sfida è %s" % state["status"]
+    if row.get("paused"):
+        return "hai raggiunto il limite di perdita di oggi"
+    if len(state["positions"]) >= int(rules.get("max_open") or MAX_OPEN):
+        names = [p["symbol"] for p in state["positions"]]
+        return "hai già %s apert%s" % (" e ".join(names), "a" if len(names) == 1 else "e")
+    cap = int(rules.get("max_trades_per_day") or MAX_TRADES)
+    if row.get("trades", 0) >= cap:
+        return "hai già fatto %d operazioni oggi" % cap
+    return ""
+
+
+def open_cost(state):
+    return sum(p["entry"] * p["qty"] for p in state["positions"])
+
+
+def open_risk(state):
+    """What the open positions lose if every stop is hit."""
+    return sum(max(0.0, p["entry"] - p["stop"]) * p["qty"] for p in state["positions"])
+
+
 def pending_orders(orders_doc, risk_doc, state, today):
     """The proposals in trader/orders.json, each with its risk verdict and whether it can be confirmed."""
     fp = common.load("trader-risk", "check.py").fingerprint
@@ -218,6 +245,8 @@ def pending_orders(orders_doc, risk_doc, state, today):
             why = "il controllo di trader-risk non è di oggi"
         elif f in state.get("confirmed", []):
             why = "già confermato"
+        elif str(o.get("symbol", "")).upper() in {p["symbol"] for p in state.get("positions", [])}:
+            why = "hai già una posizione aperta su questo titolo"
         elif str(o.get("side")) != "buy":
             why = "la simulazione accetta solo acquisti (come le skill)"
         out.append({"index": i, "fingerprint": f, "order": o, "verdict": (r or {}).get("verdict"),
@@ -225,10 +254,10 @@ def pending_orders(orders_doc, risk_doc, state, today):
     return out
 
 
-def confirm(state, rules, orders_doc, risk_doc, index, typed, quote, now):
-    """Open the position for order `index` at the quote. `quote` is {"price": x, "time": iso or None}."""
-    if typed != CONFIRM_WORD:
-        raise SimError("per confermare devi scrivere esattamente %s" % CONFIRM_WORD)
+def confirm(state, rules, orders_doc, risk_doc, index, quote, now, fingerprint=None):
+    """Open the position for order `index` at the quote. `quote` is {"price": x, "time": iso or None}.
+
+    `fingerprint` is the order that was on screen: if another one took its place meanwhile, nothing opens."""
     if state["status"] != "attiva":
         raise SimError("la sfida è %s: niente nuove posizioni" % state["status"])
     mkt = common.market_status(now)
@@ -238,10 +267,15 @@ def confirm(state, rules, orders_doc, risk_doc, index, typed, quote, now):
     row = day_row(state, today)
     if row.get("paused"):
         raise SimError("oggi hai raggiunto il limite di perdita giornaliero: riprendi domani")
+    full = slot_reason(state, rules, today)
+    if full:
+        raise SimError("niente nuove posizioni: %s" % full)
     cands = pending_orders(orders_doc, risk_doc, state, today)
     pick = next((c for c in cands if c["index"] == index), None)
     if not pick:
         raise SimError("non c'è un ordine %d in trader/orders.json" % index)
+    if fingerprint is not None and fingerprint != pick["fingerprint"]:
+        raise SimError("l'ordine è cambiato: ricontrollalo e premi di nuovo Conferma")
     if not pick["can_confirm"]:
         raise SimError("ordine %d non confermabile: %s" % (index, pick["why_not"]))
     if not quote or not quote.get("price"):
@@ -256,8 +290,9 @@ def confirm(state, rules, orders_doc, risk_doc, index, typed, quote, now):
     if price >= target:
         raise SimError("il prezzo (%.2f) ha già superato il target (%.2f)" % (price, target))
     qty = int(float(o["qty"]))
-    if qty * price > equity(state):
-        raise SimError("controvalore %.2f $ oltre il conto (%.2f $)" % (qty * price, equity(state)))
+    free = equity(state) - open_cost(state)
+    if qty * price > free:
+        raise SimError("controvalore %.2f $ oltre il denaro libero (%.2f $)" % (qty * price, free))
     pos = {"id": state["next_id"], "symbol": o["symbol"].upper(), "qty": qty, "entry": _r2(price),
            "stop": stop, "target": target, "flat_by": plan.get("flat_by") or "15:55",
            "setup": plan.get("setup"), "opened_at": common.iso_z(now), "fingerprint": pick["fingerprint"],
@@ -378,7 +413,6 @@ def main(argv=None):
         p.add_argument("--json", action="store_true")
         if name == "confirm":
             p.add_argument("--index", type=int, required=True)
-            p.add_argument("--type", dest="typed", required=True, help="write CONFERMO")
         if name == "close":
             p.add_argument("--id", type=int, required=True)
     a = ap.parse_args(argv)
@@ -414,7 +448,7 @@ def main(argv=None):
                          if c["index"] == a.index), None)
             sym = cand["order"]["symbol"] if cand else None
             px, errors = quotes([sym] if sym else [], a.offline)
-            out = {"opened": confirm(state, rules, orders_doc, risk_doc, a.index, a.typed,
+            out = {"opened": confirm(state, rules, orders_doc, risk_doc, a.index,
                                      {"price": px.get(sym)} if sym in px else None, now), "errors": errors}
         elif a.cmd == "close":
             pos = next((p for p in state["positions"] if p["id"] == a.id), None)

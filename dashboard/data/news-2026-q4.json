@@ -1,0 +1,506 @@
+[
+{
+"title": "Unemployment Claims",
+"country": "USD",
+"date": "2026-10-01T12:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "ISM Manufacturing PMI",
+"country": "USD",
+"date": "2026-10-01T14:00:00+00:00",
+"impact": "High"
+},
+{
+"title": "Non-Farm Employment Change",
+"country": "USD",
+"date": "2026-10-02T12:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "ISM Services PMI",
+"country": "USD",
+"date": "2026-10-05T14:00:00+00:00",
+"impact": "High"
+},
+{
+"title": "FOMC Meeting Minutes",
+"country": "USD",
+"date": "2026-10-07T18:00:00+00:00",
+"impact": "High"
+},
+{
+"title": "Unemployment Claims",
+"country": "USD",
+"date": "2026-10-08T12:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "Employment Change",
+"country": "CAD",
+"date": "2026-10-09T12:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "CPI",
+"country": "USD",
+"date": "2026-10-14T12:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "GDP",
+"country": "GBP",
+"date": "2026-10-15T06:00:00+00:00",
+"impact": "High"
+},
+{
+"title": "PPI / Retail Sales",
+"country": "USD",
+"date": "2026-10-15T12:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "CPI",
+"country": "CAD",
+"date": "2026-10-19T12:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "Labour market",
+"country": "GBP",
+"date": "2026-10-20T06:00:00+00:00",
+"impact": "High"
+},
+{
+"title": "CPI",
+"country": "GBP",
+"date": "2026-10-21T06:00:00+00:00",
+"impact": "High"
+},
+{
+"title": "Unemployment Claims",
+"country": "USD",
+"date": "2026-10-22T12:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "Retail Sales",
+"country": "GBP",
+"date": "2026-10-23T06:00:00+00:00",
+"impact": "High"
+},
+{
+"title": "Flash PMI (DE/FR/EZ)",
+"country": "EUR",
+"date": "2026-10-23T07:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "Flash PMI",
+"country": "GBP",
+"date": "2026-10-23T08:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "Retail Sales",
+"country": "CAD",
+"date": "2026-10-23T12:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "Flash PMI",
+"country": "USD",
+"date": "2026-10-23T13:45:00+00:00",
+"impact": "High"
+},
+{
+"title": "BoC Overnight Rate",
+"country": "CAD",
+"date": "2026-10-28T13:45:00+00:00",
+"impact": "High"
+},
+{
+"title": "FOMC Statement",
+"country": "USD",
+"date": "2026-10-28T18:00:00+00:00",
+"impact": "High"
+},
+{
+"title": "Core PCE / GDP",
+"country": "USD",
+"date": "2026-10-29T12:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "Unemployment Claims",
+"country": "USD",
+"date": "2026-10-29T12:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "ECB Main Refinancing Rate",
+"country": "EUR",
+"date": "2026-10-29T13:15:00+00:00",
+"impact": "High"
+},
+{
+"title": "ECB Press Conference",
+"country": "EUR",
+"date": "2026-10-29T13:45:00+00:00",
+"impact": "High"
+},
+{
+"title": "BoJ Policy Rate",
+"country": "JPY",
+"date": "2026-10-30T03:00:00+00:00",
+"impact": "High"
+},
+{
+"title": "Employment Cost Index",
+"country": "USD",
+"date": "2026-10-30T12:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "GDP",
+"country": "CAD",
+"date": "2026-10-30T12:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "ISM Manufacturing PMI",
+"country": "USD",
+"date": "2026-11-02T15:00:00+00:00",
+"impact": "High"
+},
+{
+"title": "RBA Cash Rate",
+"country": "AUD",
+"date": "2026-11-03T03:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "JOLTS Job Openings",
+"country": "USD",
+"date": "2026-11-03T15:00:00+00:00",
+"impact": "High"
+},
+{
+"title": "ISM Services PMI",
+"country": "USD",
+"date": "2026-11-04T15:00:00+00:00",
+"impact": "High"
+},
+{
+"title": "BoE Official Bank Rate",
+"country": "GBP",
+"date": "2026-11-05T12:00:00+00:00",
+"impact": "High"
+},
+{
+"title": "Unemployment Claims",
+"country": "USD",
+"date": "2026-11-05T13:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "Non-Farm Employment Change",
+"country": "USD",
+"date": "2026-11-06T13:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "Employment Change",
+"country": "CAD",
+"date": "2026-11-06T13:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "CPI",
+"country": "USD",
+"date": "2026-11-10T13:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "GDP",
+"country": "GBP",
+"date": "2026-11-12T07:00:00+00:00",
+"impact": "High"
+},
+{
+"title": "Unemployment Claims",
+"country": "USD",
+"date": "2026-11-12T13:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "PPI",
+"country": "USD",
+"date": "2026-11-13T13:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "CPI",
+"country": "CAD",
+"date": "2026-11-16T13:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "Labour market",
+"country": "GBP",
+"date": "2026-11-17T07:00:00+00:00",
+"impact": "High"
+},
+{
+"title": "Retail Sales",
+"country": "USD",
+"date": "2026-11-17T13:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "CPI",
+"country": "GBP",
+"date": "2026-11-18T07:00:00+00:00",
+"impact": "High"
+},
+{
+"title": "FOMC Meeting Minutes",
+"country": "USD",
+"date": "2026-11-18T19:00:00+00:00",
+"impact": "High"
+},
+{
+"title": "Unemployment Claims",
+"country": "USD",
+"date": "2026-11-19T13:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "Retail Sales",
+"country": "GBP",
+"date": "2026-11-20T07:00:00+00:00",
+"impact": "High"
+},
+{
+"title": "Flash PMI (DE/FR/EZ)",
+"country": "EUR",
+"date": "2026-11-20T08:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "Flash PMI",
+"country": "GBP",
+"date": "2026-11-20T09:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "Retail Sales",
+"country": "CAD",
+"date": "2026-11-20T13:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "Flash PMI",
+"country": "USD",
+"date": "2026-11-20T14:45:00+00:00",
+"impact": "High"
+},
+{
+"title": "Flash PMI (DE/FR/EZ)",
+"country": "EUR",
+"date": "2026-11-24T08:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "Flash PMI",
+"country": "GBP",
+"date": "2026-11-24T09:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "Flash PMI",
+"country": "USD",
+"date": "2026-11-24T14:45:00+00:00",
+"impact": "High"
+},
+{
+"title": "Core PCE / GDP",
+"country": "USD",
+"date": "2026-11-25T13:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "Unemployment Claims",
+"country": "USD",
+"date": "2026-11-25T13:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "GDP",
+"country": "CAD",
+"date": "2026-11-30T13:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "JOLTS Job Openings",
+"country": "USD",
+"date": "2026-12-01T15:00:00+00:00",
+"impact": "High"
+},
+{
+"title": "ISM Manufacturing PMI",
+"country": "USD",
+"date": "2026-12-01T15:00:00+00:00",
+"impact": "High"
+},
+{
+"title": "Unemployment Claims",
+"country": "USD",
+"date": "2026-12-03T13:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "ISM Services PMI",
+"country": "USD",
+"date": "2026-12-03T15:00:00+00:00",
+"impact": "High"
+},
+{
+"title": "Non-Farm Employment Change",
+"country": "USD",
+"date": "2026-12-04T13:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "Employment Change",
+"country": "CAD",
+"date": "2026-12-04T13:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "RBA Cash Rate",
+"country": "AUD",
+"date": "2026-12-08T03:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "BoC Overnight Rate",
+"country": "CAD",
+"date": "2026-12-09T14:45:00+00:00",
+"impact": "High"
+},
+{
+"title": "FOMC Statement",
+"country": "USD",
+"date": "2026-12-09T19:00:00+00:00",
+"impact": "High"
+},
+{
+"title": "CPI",
+"country": "USD",
+"date": "2026-12-10T13:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "Unemployment Claims",
+"country": "USD",
+"date": "2026-12-10T13:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "GDP",
+"country": "GBP",
+"date": "2026-12-11T07:00:00+00:00",
+"impact": "High"
+},
+{
+"title": "CPI",
+"country": "CAD",
+"date": "2026-12-14T13:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "Labour market",
+"country": "GBP",
+"date": "2026-12-15T07:00:00+00:00",
+"impact": "High"
+},
+{
+"title": "PPI",
+"country": "USD",
+"date": "2026-12-15T13:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "CPI",
+"country": "GBP",
+"date": "2026-12-16T07:00:00+00:00",
+"impact": "High"
+},
+{
+"title": "Flash PMI (DE/FR/EZ)",
+"country": "EUR",
+"date": "2026-12-16T08:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "Flash PMI",
+"country": "GBP",
+"date": "2026-12-16T09:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "Retail Sales",
+"country": "USD",
+"date": "2026-12-16T13:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "Flash PMI",
+"country": "USD",
+"date": "2026-12-16T14:45:00+00:00",
+"impact": "High"
+},
+{
+"title": "BoE Official Bank Rate",
+"country": "GBP",
+"date": "2026-12-17T12:00:00+00:00",
+"impact": "High"
+},
+{
+"title": "ECB Main Refinancing Rate",
+"country": "EUR",
+"date": "2026-12-17T13:15:00+00:00",
+"impact": "High"
+},
+{
+"title": "Unemployment Claims",
+"country": "USD",
+"date": "2026-12-17T13:30:00+00:00",
+"impact": "High"
+},
+{
+"title": "ECB Press Conference",
+"country": "EUR",
+"date": "2026-12-17T13:45:00+00:00",
+"impact": "High"
+},
+{
+"title": "BoJ Policy Rate",
+"country": "JPY",
+"date": "2026-12-18T03:00:00+00:00",
+"impact": "High"
+},
+{
+"title": "Retail Sales",
+"country": "GBP",
+"date": "2026-12-18T07:00:00+00:00",
+"impact": "High"
+},
+{
+"title": "Retail Sales",
+"country": "CAD",
+"date": "2026-12-18T13:30:00+00:00",
+"impact": "High"
+}
+]

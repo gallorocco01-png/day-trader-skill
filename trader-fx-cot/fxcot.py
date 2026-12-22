@@ -23,6 +23,7 @@ except ImportError:
              "Copiala insieme alle cartelle trader-*: le skill forex usano lo stesso motore dell'app Forex.")
 fx, common = kit.fx, kit.common
 
+import concurrent.futures  # noqa: E402
 import json  # noqa: E402
 import urllib.parse  # noqa: E402
 
@@ -42,7 +43,7 @@ def fetch(cur, offline=None):
 
 
 def analyse(cur, rows, now):
-    """The latest report, the change from the one before and where the net sits in the last 3 years."""
+    """The latest report, the change over a week (around holidays reports can be days apart) and where the net sits in the last 3 years."""
     seen = {}
     for x in rows:
         try:
@@ -56,9 +57,11 @@ def analyse(cur, rows, now):
         raise kit.FxError("dati CFTC insufficienti per %s" % cur)
     days = sorted(seen)
     nets = [seen[d][0] - seen[d][1] for d in days]
+    week = datetime.date.fromisoformat(days[-1]) - datetime.timedelta(days=6)
+    old = max((i for i, d in enumerate(days) if d <= week.isoformat()), default=0)
     net, lo, hi = nets[-1], min(nets), max(nets)
-    out = {"cur": cur, "date": days[-1], "previous": days[-2], "long": seen[days[-1]][0], "short": seen[days[-1]][1],
-           "net": net, "change": net - nets[-2], "reports": len(nets),
+    out = {"cur": cur, "date": days[-1], "previous": days[old], "long": seen[days[-1]][0], "short": seen[days[-1]][1],
+           "net": net, "change": net - nets[old], "reports": len(nets),
            "position": round((net - lo) / (hi - lo) * 100) if hi > lo and len(nets) >= 26 else None,
            "days_old": (now.date() - datetime.date.fromisoformat(days[-1])).days}
     pos = out["position"]
@@ -79,9 +82,11 @@ def main(argv=None):
         if c not in CODES:
             raise kit.FxError("valuta non gestita: %s (uso %s)" % (c, ", ".join(CODES)))
     rows, errors = [], []
-    for c in curs:
+    with concurrent.futures.ThreadPoolExecutor(3) as pool:       # three at a time: the CFTC's server is slow
+        jobs = [(c, pool.submit(fetch, c, a.offline)) for c in curs]
+    for c, job in jobs:
         try:
-            rows.append(analyse(c, fetch(c, a.offline), now))
+            rows.append(analyse(c, job.result(), now))
         except Exception as e:
             errors.append("%s: %s" % (c, e))
     if a.json:

@@ -346,6 +346,12 @@ class TimeMachine(Case):
                 self.assertEqual((s["status"], s.get("side")), ("segnale", sd))
                 self.assertAlmostEqual(s["stop_dist"], dist, 5)
 
+    def test_luck_is_called_luck(self):
+        f = lambda rs: M["timemachine"].stats([{"outcome": "stop", "R": x} for x in rs])["clear"]  # noqa: E731
+        self.assertTrue(f([-1, -0.8] * 50))
+        self.assertFalse(f([-1, 1.1] * 50))
+        self.assertFalse(f([-1] * 5))
+
     def test_run_and_history(self):
         self.prices(self.bs[-1400:])
         self.prices(self.bs, name="%s-5m-60d.json")
@@ -411,6 +417,9 @@ class AlertsMacroCot(Case):
         x = json.loads(self.run_("cot", "--currencies", "eur", "--json")[1])["rows"][0]
         self.assertEqual((x["net"], x["change"], x["position"], x["days_old"]), (100, 10, 100, 7))
         self.assertIn("affollata al rialzo", x["reading"])
+        rows.insert(0, dict(rows[0], report_date_as_yyyy_mm_dd="2026-12-10T00:00:00.000", noncomm_positions_long_all="1050"))
+        x = M["cot"].analyse("EUR", rows, NOW)            # two days after the last one: the change is still a week's
+        self.assertEqual((x["previous"], x["change"]), ("2026-12-01", 60))
 
     def test_central_bank_feeds(self):
         with open("data/bank-USD.xml", "w") as fh:

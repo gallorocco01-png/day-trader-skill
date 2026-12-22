@@ -40,7 +40,8 @@ Vale per tutte: `--json`, `--now "2026-12-22 10:15"` (ora di Roma), `--offline C
   dalle giornate vere alla stessa ora. Se una candela tocca entrambi conta lo stop.
 - **Pareggio**: con un target a 2R basta vincere circa 1 volta su 3, a 1R serve 1 su 2. Il verdetto confronta con questo.
 - **Le volte vere**: gli stessi segnali negli ultimi 60 giorni, con spread e commissioni pagati, uno alla volta per coppia.
-- Sotto le 20 operazioni i numeri sono solo un indizio.
+- Sotto le 20 operazioni i numeri sono solo un indizio. "Può essere un caso": la media è troppo vicina a zero per
+  dire che la strategia guadagna o perde.
 - Il calendario delle notizie passate non è gratuito: il passato **non** è filtrato per notizie, l'app invece sì.
 
 ## Passi

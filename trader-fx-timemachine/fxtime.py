@@ -24,9 +24,10 @@ except ImportError:
 fx, common = kit.fx, kit.common
 
 import importlib.util  # noqa: E402
+import statistics  # noqa: E402
 
 MIN_SESSIONS = 20
-WARMUP = 480            # 15-minute bars the app sees (5 days): same window, same averages
+WARMUP = 240            # 15-minute bars before a signal: more would not change the averages
 
 
 def machine(n):
@@ -109,6 +110,8 @@ def past_signals(p, bs, strategy, now, r):
                 continue
             s = fx.signal_trend(p, b15[max(0, i + 1 - WARMUP):i + 1])
         else:
+            if not 480 <= fx._mins(fx.rome(at)) < 660:      # outside its hours it can't fire: skip the work
+                continue
             while fx.rome(bs[j]["t"]).date() < fx.rome(at).date():
                 j += 1
             s = fx.signal_london(p, bs[j:i5], b15[day_start:i + 1], at)
@@ -142,11 +145,14 @@ def history(p, bs, strategy, targets, now, r):
 
 
 def stats(rows):
+    """Counts, average R and whether the average can be told from luck (two standard errors)."""
     n = len(rows)
+    rs = [x["R"] for x in rows]
+    clear = n >= 20 and abs(statistics.mean(rs)) > 2 * statistics.stdev(rs) / n ** 0.5
     count = {k: sum(1 for x in rows if x["outcome"] == k) for k in ("target", "stop", "chiusura")}
     return dict(count, trades=n, wins=sum(1 for x in rows if x["R"] > 0),
                 avg_R=round(sum(x["R"] for x in rows) / n, 3) if n else None,
-                total_R=round(sum(x["R"] for x in rows), 2))
+                total_R=round(sum(x["R"] for x in rows), 2), clear=clear)
 
 
 def line(name, s):
@@ -154,7 +160,7 @@ def line(name, s):
         return "  %-16s nessuna operazione" % name
     return "  %-16s %3d operazioni: %d target, %d stop, %d a fine giornata, media %+.2fR, totale %+.1fR%s" % (
         name, s["trades"], s["target"], s["stop"], s["chiusura"], s["avg_R"], s["total_R"],
-        "  (poche: solo un indizio)" if s["trades"] < 20 else "")
+        "  (poche: solo un indizio)" if s["trades"] < 20 else "" if s["clear"] else "  (può essere un caso)")
 
 
 def verdict(mc):

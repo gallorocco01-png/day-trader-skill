@@ -176,7 +176,7 @@ def _fx_reminders(acct="a"):
 
 
 def _fx_url(acct):
-    return "/forex" if acct == "a" else "/forex#b"
+    return "/forex" if acct == "a" else "/forex#" + acct
 
 
 def _entries_today(today, symbols=None, key="entries_notified"):
@@ -382,6 +382,72 @@ def handle(kind, out, now):
         _fx_notify("a", doc)
         if doc.get("b"):
             _fx_notify("b", doc["b"])
+        if doc.get("c"):
+            _fx_maven(doc["c"])
+
+
+def _num(x, dec=2):
+    return ("%%.%df" % dec % x).replace(".", ",")
+
+
+def _fx_c_stats():
+    """Test C so far: signals closed, how many won, average R. Said in every signal, so a run of luck
+    or bad luck is never hidden."""
+    import forexsim  # noqa: E402
+    rows = (common.read_json(forexsim.state_path("c")) or {}).get("closed", [])
+    rs = [t["pnl"] / t["risk_usd"] for t in rows if t.get("risk_usd")]
+    if not rs:
+        return "Primo segnale del Test C: ancora nessun risultato da mostrare."
+    won = sum(1 for r in rs if r > 0)
+    avg = sum(rs) / len(rs)
+    return "Finora %d segnali chiusi, %d%% vinti, media %s%s R." % (
+        len(rs), round(won / len(rs) * 100), "+" if avg >= 0 else "", _num(avg))
+
+
+def _fx_maven(doc):
+    """Test C: every signal is one notification with all Rocco needs to place it by hand on Maven,
+    then a reminder to close it by hand when the 90 minutes are up. Nothing is sent to any broker."""
+    url, res = _fx_url("c"), doc.get("result") or {}
+    sm = doc.get("summary") or {}
+    room = ""
+    if sm.get("equity") is not None and sm.get("max_loss_floor") is not None:
+        room = " Margine: %s $ dal limite massimo" % _num(sm["equity"] - sm["max_loss_floor"], 0)
+        if sm.get("daily_floor") is not None:
+            room += ", %s $ dal limite di oggi" % _num(sm["equity"] - sm["daily_floor"], 0)
+        room += "."
+    for p in res.get("opened", []):
+        dec = 3 if p["pair"].endswith("JPY") else 5
+        notify("Test C · SEGNALE %s %s" % ("BUY" if p["side"] == "long" else "SELL", p["pair"]),
+               "Entrata circa %s · SL %s · TP %s · %s lotti (rischio %s $). Valido fino alle %s, poi lascialo perdere. "
+               "Se non tocca SL o TP, chiudila a mano entro le %s.%s %s Nessun segnale è garantito." % (
+                   "%.*f" % (dec, p["entry"]), "%.*f" % (dec, p["stop"]), "%.*f" % (dec, p["target"]),
+                   _num(p["lots"]), _num(p["risk_usd"]), _rome_hm(p["valid_until"]), _rome_hm(p["close_by"]),
+                   room, _fx_c_stats()),
+               url=url, tag="fx-c-sig-%s" % p["id"], urgent=True, app="forex", ttl=600)
+    for t in res.get("closed", []):
+        if t["reason"] in ("target", "stop"):
+            notify("Test C · %s %s (%s $)" % (t["pair"], "🎯 target" if t["reason"] == "target" else "🛑 stop",
+                                              ("+" if t["pnl"] >= 0 else "") + _num(t["pnl"])),
+                   "Su Maven si chiude da sola con SL e TP: controlla che sia chiusa.", url=url,
+                   tag="fx-c-%s" % t["id"], app="forex")
+        else:
+            notify("Test C · CHIUDI ORA %s" % t["pair"],
+                   "%s: se l'hai aperta su Maven, chiudila a mano adesso. Nella simulazione: %s $." % (
+                       t["reason"][:1].upper() + t["reason"][1:], ("+" if t["pnl"] >= 0 else "") + _num(t["pnl"])),
+                   url=url, tag="fx-c-%s" % t["id"], urgent=True, app="forex", ttl=900)
+    if res.get("paused"):
+        notify("Test C · stop per oggi", res["paused"] + ". Niente più segnali fino a domani.", url=url,
+               tag="fx-day-c", app="forex")
+    st = (doc.get("summary") or {}).get("status")
+    if st in ("superata", "fallita"):
+        with _lock:
+            cur = common.read_json(STATE, {"jobs": {}}) or {"jobs": {}}
+            if cur.get("fx_status_notified_c") == st:
+                return
+            cur["fx_status_notified_c"] = st
+            common.write_json(STATE, cur)
+        notify("Test C · sfida simulata %s" % st, (doc.get("summary") or {}).get("status_reason", ""), url=url,
+               tag="fx-sim-c", app="forex")
 
 
 def _fx_notify(acct, doc):

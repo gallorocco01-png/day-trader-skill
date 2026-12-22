@@ -138,15 +138,18 @@ pre { white-space: pre-wrap; font-size: 11.5px; color: var(--ink2); margin: 4px 
 .err { color: var(--crit-text); }
 .note { font-size: 12.5px; color: var(--ink2); margin-top: 10px; }
 /* forex: Test A / Test B / Confronto */
-.fxseg { position: sticky; top: var(--toph, 56px); z-index: 5; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px;
+.fxseg { position: sticky; top: var(--toph, 56px); z-index: 5; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px;
   padding: 4px; border-radius: 13px; background: var(--surface2); border: 1px solid var(--border); box-shadow: var(--shadow); }
-.fxseg button { border: 0; background: transparent; padding: 8px 4px; font-weight: 650; font-size: 15px; line-height: 1.25; color: var(--ink2); border-radius: 10px; }
+.fxseg button { border: 0; background: transparent; padding: 8px 2px; font-weight: 650; font-size: 14.5px; line-height: 1.25; color: var(--ink2); border-radius: 10px; }
 .fxseg button small { display: block; font-weight: 500; font-size: 11.5px; color: var(--ink3); }
 .fxseg button.on { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
 .fxseg button.on small { color: var(--ink2); }
 #fx-acct { display: grid; gap: 16px; }
 .acct { display: inline-block; padding: 1px 8px; border-radius: 6px; font-size: 12px; font-weight: 700; vertical-align: 2px; }
 .acct-a { background: var(--blue-wash); color: var(--blue); } .acct-b { background: var(--warn-wash); color: var(--warn-text); }
+.acct-c { background: var(--good-wash); color: var(--good-text); }
+.maven { border: 1px solid var(--good); background: var(--good-wash); border-radius: 12px; padding: 12px 14px; margin-top: 14px; font-size: 14px; line-height: 1.5; }
+.maven b { font-weight: 700; }
 .tlist { list-style: none; padding: 0; margin: 0; }
 .tlist li { display: flex; gap: 10px; align-items: flex-start; padding: 11px 0; border-bottom: 1px solid var(--grid); }
 .tlist li[data-chart] { cursor: pointer; }
@@ -735,23 +738,23 @@ const chartLines = (o) => [["entry", "Entrata", o.entry], ["stop", "Stop", o.sto
   .filter(([, , v]) => v != null).map(([k, name, v]) => ({price: Number(v), label: name, name, color: CL[k]}));
 
 /* ------------------------------------------------------------ forex (automatic, simulated) */
-const STRAT = {trend: "A · trend", london: "B · apertura Londra", prova: "PROVA · non conta"};
+const STRAT = {trend: "A · trend", london: "B · apertura Londra", maven: "C · ritorno sulla media (breve)", prova: "PROVA · non conta"};
 const fxPx = (x, pair) => x == null ? "–" : Number(x).toFixed(String(pair || "").endsWith("JPY") ? 3 : 5);
 /* the two Forex tests: same signals, Test A target 2R, Test B target 1R and more trades */
-const FXL = {a: "Test A", b: "Test B"};
-let FXT = location.hash === "#b" ? "b" : location.hash === "#confronto" ? "cmp" : (() => { try { return localStorage.getItem("fxt") || "a"; } catch (e) { return "a"; } })();
-const fxAcct = (k) => k === "b" ? D.forex_b : D.forex;
+const FXL = {a: "Test A", b: "Test B", c: "Test C"};
+let FXT = location.hash === "#b" ? "b" : location.hash === "#c" ? "c" : location.hash === "#confronto" ? "cmp" : (() => { try { return localStorage.getItem("fxt") || "a"; } catch (e) { return "a"; } })();
+const fxAcct = (k) => k === "b" ? D.forex_b : k === "c" ? D.forex_c : D.forex;
 const acctTag = (k) => `<span class="acct acct-${k}">${FXL[k]}</span>`;
 const rOf = (t) => t.risk_usd ? t.pnl / t.risk_usd : null;
 const rTxt = (r) => r == null ? "–" : (r > 0 ? "+" : r < 0 ? "−" : "") + fmt(Math.abs(r), 1) + " R";
 function renderFxSwitch() {
   const tr = (k) => { const F = fxAcct(k); return F ? "target " + fmt(F.compare.target_r, 0) + "R" : "non avviato"; };
   const el = $("#fx-switch");
-  el.innerHTML = [["a", "Test A", tr("a")], ["b", "Test B", tr("b")], ["cmp", "Confronto", "A contro B"]]
+  el.innerHTML = [["a", "Test A", tr("a")], ["b", "Test B", tr("b")], ["c", "Test C", "Maven"], ["cmp", "Confronto", "A · B · C"]]
     .map(([k, t, sub]) => `<button data-fxt="${k}" class="${FXT === k ? "on" : ""}">${t}<small>${sub}</small></button>`).join("");
   el.querySelectorAll("button").forEach((b) => b.onclick = () => {
     FXT = b.dataset.fxt; try { localStorage.setItem("fxt", FXT); } catch (e) { /* private mode */ }
-    history.replaceState(null, "", FXT === "a" ? "/forex" : FXT === "b" ? "/forex#b" : "/forex#confronto");
+    history.replaceState(null, "", FXT === "a" ? "/forex" : FXT === "cmp" ? "/forex#confronto" : "/forex#" + FXT);
     renderForex(); window.scrollTo({top: 0});
   });
 }
@@ -778,12 +781,13 @@ function renderFxOrders() {
 }
 
 /* balance over time, one line per test; the start as a dashed line */
-function drawFxCurve(box, series, start) {
+function drawFxCurve(box, series, start, unit = "$") {
+  const lab = (v) => unit === "%" ? (v > 0 ? "+" : "") + fmt(v, 1) + " %" : fmt(v, 0) + " $";
   series = series.filter((s) => s.pts.length);
   if (!series.length) { box.innerHTML = `<p class="empty">Il grafico compare dopo le prime operazioni chiuse.</p>`; return; }
   const W = Math.max(300, box.clientWidth), H = 220, L = 6, R = 70, T = 12, B = 24;
   const all = series.flatMap((s) => s.pts.map((p) => p[1])).concat([start]);
-  let lo = Math.min(...all), hi = Math.max(...all); const pad = Math.max((hi - lo) * .12, start * .002); lo -= pad; hi += pad;
+  let lo = Math.min(...all), hi = Math.max(...all); const pad = Math.max((hi - lo) * .12, unit === "%" ? 0.2 : start * .002); lo -= pad; hi += pad;
   const n = Math.max(...series.map((s) => s.pts.length));
   const x = (i) => L + (W - L - R) * (n > 1 ? i / (n - 1) : 1), y = (v) => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
   const lines = series.map((s) => {
@@ -792,49 +796,66 @@ function drawFxCurve(box, series, start) {
     const lx = x(n - 1), lv = pts[pts.length - 1][1];
     return `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
       <circle cx="${lx}" cy="${y(lv)}" r="4.5" fill="${s.color}" stroke="var(--surface)" stroke-width="2"/>
-      <text x="${lx + 8}" y="${y(lv) + 4}" font-size="12" font-weight="700" fill="${s.color}">${fmt(lv, 0)} $</text>`;
+      <text x="${lx + 8}" y="${y(lv) + 4}" font-size="12" font-weight="700" fill="${s.color}">${lab(lv)}</text>`;
   }).join("");
   box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="height:${H}px">
     <line x1="${L}" x2="${W - R}" y1="${y(start)}" y2="${y(start)}" stroke="var(--ink3)" stroke-dasharray="5 5"/>
-    <text x="${L}" y="${y(start) + 15}" font-size="11.5" fill="var(--ink2)">inizio ${fmt(start, 0)} $</text>${lines}
+    <text x="${L}" y="${y(start) + 15}" font-size="11.5" fill="var(--ink2)">inizio ${unit === "%" ? "0 %" : lab(start)}</text>${lines}
     <text x="${L}" y="${H - 6}" font-size="11" fill="var(--ink2)">${itDate(series[0].pts[0][0])}</text>
     <text x="${W - R}" y="${H - 6}" font-size="11" fill="var(--ink2)" text-anchor="end">oggi</text></svg>
     ${series.length > 1 ? `<div class="legend">${series.map((s) => `<span><i style="background:${s.color}"></i>${esc(s.label)}</span>`).join("")}</div>` : ""}`;
 }
-const FXC = {a: "var(--blue)", b: "var(--warning)"};
+const FXC = {a: "var(--blue)", b: "var(--warning)", c: "var(--good)"};
 const fxSeries = (k) => { const F = fxAcct(k); return {label: FXL[k] + " · target " + fmt(F.compare.target_r, 0) + "R", color: FXC[k], pts: F.curve.map((p) => [p[0], p[1]])}; };
 
 function renderFxCompare() {
-  const el = $("#fx-cmp"), A = D.forex, B = D.forex_b;
-  if (!A || !B) { el.innerHTML = `<h2>Confronto</h2><p class="empty">Test B parte al primo controllo del Forex.</p>`; return; }
-  const a = A.compare, b = B.compare;
-  const best = (va, vb, hiGood = true) => va == null || vb == null || va === vb ? ["", ""] : (va > vb) === hiGood ? ["best", ""] : ["", "best"];
-  const row = (label, va, vb, show, hiGood) => { const [ca, cb] = hiGood === null ? ["", ""] : best(va, vb, hiGood);
-    return `<tr><td>${label}</td><td class="n ${ca}">${show(va)}</td><td class="n ${cb}">${show(vb)}</td></tr>`; };
+  const el = $("#fx-cmp"), K = ["a", "b", "c"].filter((k) => fxAcct(k));
+  if (K.length < 2) { el.innerHTML = `<h2>Confronto</h2><p class="empty">I test partono al primo controllo del Forex.</p>`; return; }
+  const C = Object.fromEntries(K.map((k) => [k, fxAcct(k).compare]));
+  const row = (label, f, show, hiGood) => {
+    const vals = K.map((k) => f(C[k], k)), ok = vals.filter((v) => typeof v === "number");
+    const top = hiGood == null || ok.length < 2 || Math.max(...ok) === Math.min(...ok) ? null : hiGood ? Math.max(...ok) : Math.min(...ok);
+    return `<tr><td>${label}</td>${vals.map((v) => `<td class="n ${top != null && v === top ? "best" : ""}">${show(v)}</td>`).join("")}</tr>`; };
   const money = (v) => `<span class="${cls(v)}">${usd(v, true)}</span>`, plain = (v) => v == null ? "–" : String(v);
-  const few = Math.min(a.trades, b.trades) < 20;
+  const few = Math.min(...K.map((k) => C[k].trades)) < 20;
+  const sizes = K.map((k) => fxAcct(k).rules.account_size);
   el.innerHTML = `<h2>Confronto: conviene il target vicino o lontano?</h2>
-    <table class="cmp"><tr><th></th><th class="n">${acctTag("a")}<div class="muted small">target ${fmt(a.target_r, 0)}R</div></th><th class="n">${acctTag("b")}<div class="muted small">target ${fmt(b.target_r, 0)}R</div></th></tr>
-      ${row("Risultato totale", a.pnl, b.pnl, money, true)}
-      ${row("Operazioni chiuse", a.trades, b.trades, plain, null)}
-      ${row("In guadagno", a.win_rate, b.win_rate, (v) => v == null ? "–" : v + " %", true)}
-      ${row("Media per operazione", a.avg_r, b.avg_r, (v) => rTxt(v), true)}
-      ${row("Oggi", a.today_pnl, b.today_pnl, money, true)}
-      ${row("Operazioni oggi", a.today_trades, b.today_trades, plain, null)}
-      ${row("Aperte adesso", a.open, b.open, plain, null)}
-      ${row("Limiti", a.max_open + " insieme, " + a.max_trades_per_day + " al giorno", b.max_open + " insieme, " + b.max_trades_per_day + " al giorno", plain, null)}
+    <table class="cmp"><tr><th></th>${K.map((k) => `<th class="n">${acctTag(k)}<div class="muted small">target ${fmt(C[k].target_r, 0)}R</div></th>`).join("")}</tr>
+      ${row("Risultato totale", (c) => c.pnl, money, true)}
+      ${row("Risultato in %", (c, k) => Math.round(c.pnl / fxAcct(k).rules.account_size * 1000) / 10, (v) => (v > 0 ? "+" : "") + fmt(v, 1) + " %", true)}
+      ${row("Operazioni chiuse", (c) => c.trades, plain, null)}
+      ${row("In guadagno", (c) => c.win_rate, (v) => v == null ? "–" : v + " %", true)}
+      ${row("Media per operazione", (c) => c.avg_r, (v) => rTxt(v), true)}
+      ${row("Oggi", (c) => c.today_pnl, money, true)}
+      ${row("Aperte adesso", (c) => c.open, plain, null)}
+      ${row("Conto", (c, k) => usd(fxAcct(k).rules.account_size, false, 0), plain, null)}
+      ${row("Limiti", (c) => c.max_open + " insieme, " + c.max_trades_per_day + " al giorno" + (c.max_hold_min ? ", max " + c.max_hold_min + " min" : ""), plain, null)}
     </table>
     <div class="note">R = risultato diviso il rischio dell'operazione: +1 R vuol dire che hai guadagnato quanto rischiavi. In grassetto il migliore.
+      ${sizes.some((x) => x !== sizes[0]) ? "<br>Il Test C ha un conto da 5.000 $ (come la sfida Maven): confronta la % e la media in R, non i dollari." : ""}
       ${few ? "<br>⚠️ Servono almeno 20 operazioni chiuse per test prima di trarre conclusioni: per ora sono indizi." : ""}</div>
-    <div class="head" style="margin-top:18px"><h2>Andamento dei due conti</h2></div><div class="chart" id="fx-cmp-curve"></div>`;
-  drawFxCurve($("#fx-cmp-curve"), [fxSeries("a"), fxSeries("b")], A.rules.account_size);
+    <div class="head" style="margin-top:18px"><h2>Andamento dei conti, in %</h2></div><div class="chart" id="fx-cmp-curve"></div>`;
+  // accounts of different size: one chart, in percent of each account
+  const pctSeries = K.map((k) => { const sz = fxAcct(k).rules.account_size, x = fxSeries(k); return {...x, pts: x.pts.map((p) => [p[0], (p[1] / sz - 1) * 100])}; });
+  drawFxCurve($("#fx-cmp-curve"), pctSeries, 0, "%");
 }
 
-function since(iso) {
-  const m = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 60000)), h = Math.floor(m / 60);
-  return "da " + (h ? h + " h " + (m % 60) + " min" : m + " min");
+/* Test C: what a signal means and the Maven limits, in plain words */
+function mavenBox(F) {
+  const s = F.summary, r = F.rules, c = F.compare, cons = s.consistency;
+  const room = s.equity - s.max_loss_floor, roomDay = s.daily_floor == null ? null : s.equity - s.daily_floor;
+  return `<div class="maven"><b>Segnali da mettere a mano su Maven.</b> Ogni segnale arriva come notifica <b>«Test C · SEGNALE»</b> con entrata, SL, TP e lotti.
+    Lo metti tu, con SL e TP già nell'ordine. <b>Vale ${r.order_valid_min} minuti</b>: dopo lascialo perdere. Se dopo <b>${r.max_hold_min} minuti</b> non ha toccato SL o TP, ti arriva «CHIUDI ORA» e lo chiudi a mano.
+    Nessun segnale è garantito. Finora: <b>${c.trades} segnali chiusi</b>${c.win_rate != null ? `, ${c.win_rate} % vinti, media ${rTxt(c.avg_r)}` : ""}.
+    <div class="stats" style="margin-top:10px">
+      <div class="stat"><div class="k">Margine dal limite massimo</div><div class="v">${usd(room, false, 0)}</div><div class="muted small">sotto ${usd(s.max_loss_floor, false, 0)} il conto è perso; sale con il massimo</div></div>
+      <div class="stat"><div class="k">Margine di oggi</div><div class="v">${roomDay == null ? "–" : usd(roomDay, false, 0)}</div><div class="muted small">limite ${r.daily_loss_pct} % al giorno, si azzera all'1:00</div></div>
+      <div class="stat"><div class="k">Giorno migliore</div><div class="v">${cons ? cons.share + " %" : "–"}</div><div class="muted small">${cons ? (cons.ok ? "dentro" : "oltre") + " il " + r.consistency_pct + " % del guadagno" : "del guadagno totale (max " + r.consistency_pct + " %)"}</div></div>
+    </div>
+    <div class="small" style="margin-top:8px">Regole Maven Instant 5.000 $: nessun obiettivo, perdita giornaliera ${r.daily_loss_pct} %, perdita massima ${r.max_loss_pct} % sotto il massimo raggiunto,
+    rischio aperto in tutto al massimo ${r.max_open_risk_pct} % (${usd(r.account_size * r.max_open_risk_pct / 100, false, 0)}). Rischio per segnale ${usd(r.account_size * r.risk_per_trade_pct / 100)}.
+    Niente segnali se i limiti sono a meno di ${r.min_buffer_risk} operazioni perse, o se c'è una notizia importante su una delle due valute nei ${r.news_ahead_min} minuti dopo (filtro nostro: Maven Instant permette le notizie).</div></div>`;
 }
-setInterval(() => document.querySelectorAll("[data-since]").forEach((e) => e.textContent = since(e.dataset.since)), 30000);
 
 function renderForex() {
   if (!FX_APP) return;
@@ -844,7 +865,7 @@ function renderForex() {
   const cmp = FXT === "cmp";
   $("#fx-cmp").style.display = cmp ? "" : "none"; $("#fx-acct").style.display = cmp ? "none" : "";
   if (cmp) { renderFxCompare(); return; }
-  const K = FXT === "b" ? "b" : "a", F = fxAcct(K), h = $("#fx-hero");
+  const K = FXT === "b" || FXT === "c" ? FXT : "a", F = fxAcct(K), h = $("#fx-hero");
   if (!F) {
     h.innerHTML = `<h2>Forex automatico</h2><p class="empty">Parte da solo al primo controllo (ogni minuto, da domenica sera a venerdì sera).</p>`;
     ["#fx-pos", "#fx-news", "#fx-sig", "#fx-trades", "#fx-push", "#fx-missed", "#fx-diary", "#fx-curve"].forEach((k) => $(k).innerHTML = ""); return;
@@ -856,11 +877,11 @@ function renderForex() {
   const by = Object.entries(s.by_strategy).map(([k, v]) => `<div class="stat"><div class="k">${esc(STRAT[k] || k)}</div><div class="v ${cls(v.pnl)}">${usd(v.pnl, true)}</div><div class="muted small">${v.trades} operazioni${v.win_rate != null ? " · " + v.win_rate + " % in guadagno" : ""}</div></div>`).join("");
   const cp = F.compare;
   h.innerHTML = `<div class="head">${acctTag(K)}<span class="status ${vc}">${vt}</span><span class="spacer"></span>
-      <button id="fx-toggle" title="Mette in pausa o fa ripartire entrambi i test">${s.enabled ? "⏸ Pausa (A e B)" : "▶ Riprendi (A e B)"}</button></div>
+      <button id="fx-toggle" title="Mette in pausa o fa ripartire tutti i test">${s.enabled ? "⏸ Pausa (tutti)" : "▶ Riprendi (tutti)"}</button></div>
     <div class="hero-k">${esc(r.name)}</div>
     <div class="hero-k">Target a <b>${fmt(cp.target_r, 0)} volt${cp.target_r === 1 ? "a" : "e"} il rischio</b> · massimo ${r.max_open} posizioni insieme e ${r.max_trades_per_day} operazioni al giorno · questa settimana: <b>${(F.active || []).map((k) => esc(STRAT[k] || k)).join(", ") || "nessuna strategia"}</b></div>
     <div class="hero-v">${usd(s.equity)}</div>
-    <div class="hero-s"><span class="${cls(s.profit)}" style="font-weight:600">${usd(s.profit, true)} (${pct(s.profit_pct, true)})</span> <span class="muted">da ${usd(r.account_size, false, 0)} · obiettivo ${usd(s.target_usd, true, 0)}</span></div>
+    <div class="hero-s"><span class="${cls(s.profit)}" style="font-weight:600">${usd(s.profit, true)} (${pct(s.profit_pct, true)})</span> <span class="muted">da ${usd(r.account_size, false, 0)}${s.target_usd ? " · obiettivo " + usd(s.target_usd, true, 0) : " · nessun obiettivo"}</span></div>
     <div class="stats" style="margin-top:14px">
       <div class="stat"><div class="k">Oggi</div><div class="v ${cls(day.pnl)}">${usd(day.pnl || 0, true)}</div><div class="muted small">${day.trades || 0} operazioni</div></div>
       <div class="stat"><div class="k">In guadagno</div><div class="v">${cp.win_rate == null ? "–" : cp.win_rate + " %"}</div><div class="muted small">${cp.trades} chiuse · media ${rTxt(cp.avg_r)}</div></div>
@@ -868,17 +889,19 @@ function renderForex() {
       <div class="stat"><div class="k">Perdita totale</div><div class="v">${usd(totLoss)}</div><div class="muted small">limite ${usd(s.max_loss_usd, false, 0)}</div></div>
       ${by}
     </div>
-    <div class="note">Come su MT5: ogni segnale diventa un ordine che aspetta il tuo <b>Autorizza</b> (${r.order_valid_min} minuti), poi stop, target e uscite sono automatici. Soldi finti: nessun broker collegato. Rischio ${r.risk_per_trade_pct} % a operazione, massimo ${r.max_open} posizioni insieme, entrate ${esc(r.trade_from)}-${esc(r.trade_to)}, tutto chiuso alle ${esc(r.flat_at)} (ora italiana). Ultimo controllo ${ago(F.checked)}.</div>`;
+    ${K === "c" ? mavenBox(F) : ""}
+    <div class="note">${K === "c" ? `Il conto simulato prende da solo ogni segnale, così i numeri sono quelli veri della strategia. Rischio ${usd(r.account_size * r.risk_per_trade_pct / 100)} a operazione, entrate ${esc(r.trade_from)}-${esc(r.trade_to)} (ora italiana). Ultimo controllo ${ago(F.checked)}.</div>` : `Come su MT5: ogni segnale diventa un ordine che aspetta il tuo <b>Autorizza</b> (${r.order_valid_min} minuti), poi stop, target e uscite sono automatici. Soldi finti: nessun broker collegato. Rischio ${r.risk_per_trade_pct} % a operazione, massimo ${r.max_open} posizioni insieme, entrate ${esc(r.trade_from)}-${esc(r.trade_to)}, tutto chiuso alle ${esc(r.flat_at)} (ora italiana). Ultimo controllo ${ago(F.checked)}.</div>`}`;
   $("#fx-toggle").onclick = async (ev) => { ev.target.disabled = true; try { await post("/api/forex/pause", {on: s.enabled}); await refresh(); } catch (e) { ev.target.disabled = false; $("#fx-hero .note").innerHTML = `<span class="err">${esc(e.message)}</span>`; } };
   drawFxCurve($("#fx-curve"), [fxSeries(K)], r.account_size);
   $("#fx-pos").innerHTML = `<h2>Posizioni aperte (${F.positions.length})</h2>` + (F.positions.length ? `<ul class="tlist">
     ${F.positions.map((p) => { const v = F.pnl_open[p.id]; return `<li data-chart='${chartAttr({src: "fx", symbol: p.pair, title: p.pair + " · posizione aperta", side: p.side, entry: p.entry, lines: chartLines(p)})}'>
       <div class="main"><div class="t1">${esc(p.pair)} ${p.side === "long" ? "compra ↑" : "vende ↓"} <span class="muted small">${p.lots} lotti</span></div>
         <div class="meta">entrata ${fxPx(p.entry, p.pair)} · stop ${fxPx(p.stop, p.pair)} · target ${fxPx(p.target, p.pair)}</div>
-        <div class="meta">${esc(STRAT[p.strategy] || p.strategy)} · aperta alle ${itTime(p.opened_at)} <span data-since="${esc(p.opened_at)}">${since(p.opened_at)}</span> · rischio ${usd(p.risk_usd)}</div></div>
+        <div class="meta">${esc(STRAT[p.strategy] || p.strategy)} · aperta alle ${itTime(p.opened_at)} <span data-since="${esc(p.opened_at)}">${since(p.opened_at)}</span> · rischio ${usd(p.risk_usd)}</div>
+        ${p.close_by ? `<div class="meta"><b>Chiudi a mano entro le ${itTime(p.close_by)}</b> se non tocca SL o TP</div>` : ""}</div>
       <div class="res"><b class="${cls(v)}" data-lpnl="${K}:${p.id}">${usd(v, true)}</b><span class="muted small">adesso</span></div></li>`; }).join("")}</ul>`
     : `<p class="empty">Nessuna posizione aperta.</p>`);
-  const mine = (D.fx_pushes || []).filter((x) => K === "b" ? x.title.startsWith("Test B") : !x.title.startsWith("Test B")).slice(0, 15);
+  const mine = (D.fx_pushes || []).filter((x) => K === "a" ? !/^Test [BC]/.test(x.title) : x.title.startsWith(FXL[K])).slice(0, 15);
   $("#fx-push").innerHTML = `<h2>Notifiche ricevute</h2>` + (mine.length ? `<ul class="tlist">${mine.map((x) => `<li><div class="main"><div>${esc(x.title)}</div>
       <div class="meta">${itDate(x.at)} ${itTime(x.at)} · ${x.sent ? "consegnata a " + x.sent + " dispositiv" + (x.sent === 1 ? "o" : "i") : "non consegnata"}${x.errors && x.errors.length ? " · errore" : ""}</div></div></li>`).join("")}</ul>`
     : `<p class="empty">Nessuna notifica di ${FXL[K]} finora.</p>`);
@@ -914,7 +937,7 @@ function renderForex() {
   const c = F.closed, END = {target: "🎯 target", stop: "🛑 stop", "fine giornata": "🕓 fine giornata", limite: "⛔ limite", "prova finita": "🧪 prova"};
   $("#fx-trades").innerHTML = `<h2>Operazioni chiuse (${c.filter((t) => !t.test).length})</h2>` + (c.length ? `<ul class="tlist">
     ${c.slice(0, 40).map((t) => { const rr = t.test ? null : rOf(t); return `<li data-chart='${chartAttr({src: "fx", symbol: t.pair, title: t.pair + " · operazione chiusa", side: t.side, entry: t.entry, lines: chartLines(t)})}'>
-      <div class="main"><div class="t1">${esc(t.pair)} ${t.side === "long" ? "compra" : "vende"} · ${esc(END[t.reason] || ("📰 " + t.reason))}</div>
+      <div class="main"><div class="t1">${esc(t.pair)} ${t.side === "long" ? "compra" : "vende"} · ${esc(END[t.reason] || (t.reason.startsWith("tempo") ? "⏱ " + t.reason : "📰 " + t.reason))}</div>
         <div class="meta">${itDate(t.closed_at)} ${itTime(t.closed_at)} · ${esc(STRAT[t.strategy] || t.strategy)} · ${fxPx(t.entry, t.pair)} → ${fxPx(t.exit, t.pair)} · ${fmt(t.pips, 1)} pip</div></div>
       <div class="res"><b class="${cls(t.pnl)}">${usd(t.pnl, true)}</b><span class="small ${cls(rr)}">${t.test ? "non conta" : rTxt(rr)}</span></div></li>`; }).join("")}</ul>${c.length > 40 ? `<p class="note">Le ultime 40: il totale è nel riepilogo in alto e nel Confronto.</p>` : ""}`
     : `<p class="empty">Ancora nessuna operazione.</p>`);

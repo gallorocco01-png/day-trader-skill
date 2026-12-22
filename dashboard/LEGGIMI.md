@@ -158,6 +158,28 @@ o un'operazione chiusa (o il pulsante **📈 Grafico**) si apre il grafico a
 candele da 5 minuti con entrata, stop, target e uscita. Si aggiorna ogni 15
 secondi; i prezzi sono quelli gratuiti e ritardati di Yahoo.
 
+## Doppio test forex: target vicino o lontano
+
+Sugli stessi segnali, con lo stesso filtro notizie e lo stesso rischio per
+operazione, girano **due conti simulati separati**:
+
+- **Test A**: come prima, target a 2 volte il rischio (2R), massimo 2
+  posizioni insieme e 4 operazioni al giorno.
+- **Test B**: target più vicino, a 1 volta il rischio (1R), massimo 3
+  posizioni insieme e 8 operazioni al giorno. Le regole di B sono quelle di
+  `forex.json` con queste modifiche; si cambiano in
+  `/var/lib/trader/trader/forex-b.json`, per esempio `{"target_r": 1.5}`.
+
+Ognuno ha saldo, operazioni, giornate e freno giornaliero suoi
+(`trader/state/forex.json` e `trader/state/forex-b.json`). Ogni ordine va
+autorizzato a parte: le notifiche iniziano con "Test A" o "Test B". In alto
+nell'app Forex ci sono tre pulsanti: **Test A**, **Test B** e **Confronto**
+(risultato, operazioni, percentuale in guadagno, media in R e i due andamenti
+sullo stesso grafico). R è il risultato diviso il rischio: +1 R vuol dire
+aver guadagnato quanto si rischiava. Con meno di 20 operazioni per test sono
+solo indizi. La pausa ferma entrambi. Da riga di comando: `--account b`
+(per esempio `forexsim.py approve --id 3 --account b`).
+
 ## Diario delle operazioni forex
 
 Ogni operazione salva con sé il contesto del segnale (ora, tendenza o range,

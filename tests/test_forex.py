@@ -259,6 +259,149 @@ class Authorize(unittest.TestCase):
         self.assertEqual(st["signals"]["EURUSD"]["london"]["status"], "non usata questa settimana")
 
 
+def ff_calendar(*events):
+    """ForexFactory-shaped calendar: (UTC time, currency, impact)."""
+    return json.dumps([{"date": t.strftime("%Y-%m-%dT%H:%M:%S+00:00"), "country": c, "title": "Evento " + c,
+                        "impact": imp, "forecast": "", "previous": ""} for t, c, imp in events])
+
+
+class MavenSignal(unittest.TestCase):
+    """Test C's strategy: the 1-hour and 15-minute trends agree and the last bar is a clean pullback."""
+
+    def build(self, slope60=0.0010):
+        t = UTC(2026, 12, 21, 0, 0)
+        b60 = bars(t, 60, lambda i: 1.10 + slope60 * i, step=60)
+        b15 = bars(t, 69, lambda i: 1.10 + 0.0004 * i, step=15)
+        e = fx.ema([b["c"] for b in b15], 20)[-1]
+        c = e + 0.0003
+        b15.append({"t": b15[-1]["t"] + datetime.timedelta(minutes=15), "o": e + 0.0001, "h": c + 0.00005,
+                    "l": e - 0.0003, "c": c})
+        return b15, b60
+
+    def test_clean_pullback_in_an_uptrend_is_a_signal_with_a_1r_plan(self):
+        b15, b60 = self.build()
+        rules = fx.load_rules("/nonexistent", acct="c")
+        sig = fx.signal_maven("EURUSD", b15, b60, rules)
+        self.assertEqual((sig["status"], sig["side"]), ("segnale", "long"), sig)
+        self.assertAlmostEqual(sig["stop_dist"] / fx.pip("EURUSD"), 1.2 * sig["atr_pips"], delta=0.2)
+
+    def test_no_signal_when_the_hour_disagrees_or_the_spread_is_too_wide(self):
+        b15, b60 = self.build(slope60=-0.0010)
+        rules = fx.load_rules("/nonexistent", acct="c")
+        self.assertEqual(fx.signal_maven("EURUSD", b15, b60, rules)["status"], "in attesa")
+        b15, b60 = self.build()
+        wide = dict(rules, spread_pips={"default": 5})
+        self.assertIn("spread", fx.signal_maven("EURUSD", b15, b60, wide)["status"])
+        self.assertEqual(fx.signal_maven("EURUSD", b15[:40], b60, rules)["status"], "dati insufficienti")
+
+
+class MavenAccount(unittest.TestCase):
+    """Test C: a 5,000 $ paper account with Maven's limits; every signal is taken in the paper account and
+    told to Rocco, who places it by hand; closed by itself after 90 minutes."""
+
+    def setUp(self):
+        self.tmp, self.cwd = tempfile.mkdtemp(), os.getcwd()
+        os.chdir(self.tmp)
+        self.data = os.path.join(self.tmp, "data")
+        os.makedirs(self.data)
+        day = UTC(2026, 12, 22, 0, 0)
+        for p in fx.DEFAULT_RULES["pairs"]:
+            with open(os.path.join(self.data, p + ".json"), "w") as fh:
+                fh.write(yahoo_json(bars(day, 100, lambda i: 1.1000)))
+        self.t0 = day + datetime.timedelta(hours=8, minutes=5)          # 09:05 Rome
+        self.calendar(self.t0 + datetime.timedelta(days=2))
+        self.old = fx.signal_maven
+        fx.signal_maven = lambda pair, b15, b60, rules: (
+            {"status": "segnale", "side": "long", "stop_dist": 0.0010, "bar": "b1"} if pair == "EURUSD"
+            else {"status": "in attesa"})
+
+    def calendar(self, when, cur="USD"):
+        with open(os.path.join(self.data, "calendar.json"), "w") as fh:
+            fh.write(ff_calendar((when, cur, "High")))
+
+    def tearDown(self):
+        fx.signal_maven = self.old
+        os.chdir(self.cwd)
+        shutil.rmtree(self.tmp)
+
+    def test_signal_opens_in_paper_with_25_dollars_and_a_90_minute_limit(self):
+        doc = fx.run_tick(self.t0, self.data)
+        self.assertEqual(doc["result"]["opened"] + doc["b"]["result"]["opened"], [])     # A and B untouched
+        p = doc["c"]["result"]["opened"][0]
+        self.assertEqual((p["pair"], p["side"], p["strategy"], p["risk_usd"]), ("EURUSD", "long", "maven", 12.5))
+        self.assertAlmostEqual(p["target"] - p["entry"], p["entry"] - p["stop"], places=5)    # 1R
+        self.assertEqual((p["close_by"], p["valid_until"]), ("2026-12-22T09:35:00Z", "2026-12-22T08:15:00Z"))
+        self.assertEqual(p["lots"], 0.11)       # 12.50 $ / (10 + 0.8 pips spread) on EURUSD
+        self.assertEqual((doc["c"]["summary"]["max_loss_floor"], doc["c"]["summary"]["daily_floor"]), (4850.0, 4900.0))
+        self.assertIsNone(doc["c"]["summary"]["target_usd"])            # Instant: no profit target
+        later = self.t0 + datetime.timedelta(minutes=91)
+        doc = fx.run_tick(later, self.data)
+        self.assertEqual([c["reason"] for c in doc["c"]["result"]["closed"]], ["tempo massimo (90 min)"])
+        self.assertEqual(doc["c"]["result"]["opened"], [])       # the same bar never signals twice
+
+    def test_no_signal_with_news_before_the_time_stop_ends_or_without_a_calendar(self):
+        self.calendar(self.t0 + datetime.timedelta(minutes=100))  # A would still trade (30 min window), C must not
+        doc = fx.run_tick(self.t0, self.data)
+        self.assertEqual(doc["c"]["result"]["opened"], [])
+        st = fx.load_state(fx.load_rules(acct="c"), self.t0)
+        self.assertTrue(st["signals"]["EURUSD"]["maven"]["status"].startswith("bloccato dalla notizia"))
+        os.remove(os.path.join(self.data, "calendar.json"))
+        os.remove(fx.state_path("a"))
+        os.remove(fx.state_path("c"))
+        fx.run_tick(self.t0, self.data)
+        st = fx.load_state(fx.load_rules(acct="c"), self.t0)
+        self.assertIn("calendario", st["signals"]["EURUSD"]["maven"]["status"])
+
+    def test_instant_rules_and_no_signal_near_the_limits_or_over_1_percent_open_risk(self):
+        rules = fx.load_rules(acct="c")
+        self.assertEqual((rules["max_trades_per_day"], rules["account_size"], rules["target_r"], rules["daily_loss_pct"],
+                          rules["max_loss_pct"]), (3, 5000, 1, 2, 3))
+        st = fx.new_state(rules, self.t0)
+        self.assertIsNone(fx.entry_block(st, rules, "EURUSD", self.t0))
+        st["balance"] = 4870.0                       # 20 $ above the 4,850 floor: less than 2 trades of 12.50 $
+        self.assertIn("dai limiti Maven", fx.entry_block(st, rules, "EURUSD", self.t0))
+        st = fx.new_state(rules, self.t0)
+        st["positions"] = [{"pair": "GBPUSD", "risk_usd": 40.0, "side": "long", "units": 1000, "entry": 1.3}]
+        self.assertIn("rischio aperto", fx.entry_block(st, rules, "EURUSD", self.t0, last={"GBPUSD": 1.3}))
+        st = fx.new_state(rules, self.t0)
+        st["balance"], st["days"] = 5100.0, {"2026-12-21": {"pnl": 60.0}, "2026-12-22": {"pnl": 40.0}}
+        self.assertEqual(fx.consistency(st, rules), {"best_day": 60.0, "share": 60, "ok": False})
+
+    def test_maven_limits_trailing_max_loss_and_daily_loss_reset_at_utc_midnight(self):
+        rules = fx.load_rules(acct="c")
+        st = fx.new_state(rules, self.t0)
+        st["balance"] = 5200.0
+        self.assertEqual(fx._check_limits(st, rules, {}, self.t0), (None, None))
+        self.assertEqual(fx.max_loss_floor(st, rules), 5050.0)     # follows the best equity seen
+        st["balance"] = 5050.0
+        self.assertEqual(fx._check_limits(st, rules, {}, self.t0 + datetime.timedelta(days=1))[0], "fallita")
+        st = fx.new_state(rules, self.t0)
+        self.assertEqual(fx.daily_floor(st, rules, self.t0, 5000.0), 4900.0)
+        st["balance"] = 4900.0
+        self.assertIn("giornaliera", fx._check_limits(st, rules, {}, self.t0)[1])
+        nxt = UTC(2026, 12, 23, 0, 1)                                   # 01:01 Rome, a new UTC day
+        self.assertEqual(fx.daily_floor(st, rules, nxt, 4900.0), 4802.0)
+
+    def test_notifications_say_everything_to_place_it_by_hand(self):
+        import scheduler
+        sent = []
+        old = scheduler.notify
+        scheduler.notify = lambda title, body, **kw: sent.append((title, body, kw.get("url")))
+        try:
+            scheduler.handle("forex", json.dumps(fx.run_tick(self.t0, self.data)), self.t0)
+            scheduler.handle("forex", json.dumps(fx.run_tick(self.t0 + datetime.timedelta(minutes=91), self.data)),
+                             self.t0)
+        finally:
+            scheduler.notify = old
+        c = [x for x in sent if x[0].startswith("Test C")]
+        self.assertEqual([x[0] for x in c], ["Test C · SEGNALE BUY EURUSD", "Test C · CHIUDI ORA EURUSD"])
+        body = c[0][1]
+        for part in ("SL 1.", "TP 1.", "0,11 lotti", "rischio 12,50 $", "Valido fino alle 09:15", "entro le 10:35",
+                     "Margine: 149 $ dal limite massimo, 99 $ dal limite di oggi", "Nessun segnale è garantito"):
+            self.assertIn(part, body)
+        self.assertEqual(c[0][2], "/forex#c")
+
+
 class PracticeTrade(unittest.TestCase):
     """A practice order works at any hour the forex market is open and never counts in the results."""
 

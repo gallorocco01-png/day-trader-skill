@@ -104,6 +104,14 @@ C_RULES = {"name": "Test C · segnali da mettere a mano su Maven Instant 5.000 $
            "confirm": False, "manual": True, "order_valid_min": 10,
            "note": ("Simulazione: i segnali vanno messi a mano su Maven. Regole Maven Instant lette sul loro sito "
                     "(dicembre 2026): ricontrollale prima di comprare.")}
+# Candidate rule for Maven alerts: NOT an account, so the scheduler never runs it. forexbacktest.py tries it on
+# the past; it may only become an account (and send notifications) if the numbers there are clearly positive.
+PULLBACK_RULES = dict(C_RULES, **{
+    "name": "Pullback M5 nel trend H1 (candidata per Maven)", "strategies": ["pullback"], "target_r": 1.3,
+    "fixed_units": 1000,                                   # 0.01 lots: about 2 $ with a 20-pip stop
+    "stop_pips_min": 10, "stop_pips_max": 25,
+    "news_block_min": 60, "news_ahead_min": 60,
+    "no_opposite_usd": True, "max_hold_min": 240})
 ACCOUNTS = {"a": {"label": "Test A", "rules": RULES_PATH, "state": STATE_PATH},
             "b": {"label": "Test B", "rules": "trader/forex-b.json", "state": "trader/state/forex-b.json"},
             "c": {"label": "Test C", "rules": "trader/forex-c.json", "state": "trader/state/forex-c.json"}}
@@ -405,6 +413,44 @@ def signal_maven(pair, bars15, bars60, rules):
     return dict(info, status="segnale", side="long" if long_ else "short", stop_dist=dist)
 
 
+def signal_pullback(pair, bars5, bars60, rules):
+    """A clean 5-minute pullback in the 1-hour trend. On H1 the 20 EMA is over a rising 50 EMA with the price over
+    the 20; on M5 the 20 EMA is over the 50 EMA, the last bar dipped to the 20 EMA and closed back above it in the
+    best 40 % of its range, and no bar of the last hour closed under the 50 EMA (mirror for shorts). No entry in
+    the middle fifth of the last 24 hours' range. Stop one pip beyond the swing of the last two hours."""
+    if len(bars5) < 60 or len(bars60) < 55:
+        return {"status": "dati insufficienti"}
+    h = [b["c"] for b in bars60]
+    h20, h50 = ema(h, 20), ema(h, 50)
+    closes = [b["c"] for b in bars5]
+    e20, e50 = ema(closes, 20), ema(closes, 50)
+    b, last12 = bars5[-1], list(zip(bars5, e50))[-12:]
+    up = h20[-1] > h50[-1] > h50[-5] and h[-1] > h20[-1]
+    down = h20[-1] < h50[-1] < h50[-5] and h[-1] < h20[-1]
+    info = {"bar": common.iso_z(b["t"]), "trend": "rialzo" if up else "ribasso" if down else "laterale"}
+    rng = b["h"] - b["l"]
+    long_ = (up and e20[-1] > e50[-1] and b["l"] <= e20[-1] < b["c"] and b["c"] > b["o"]
+             and b["c"] - b["l"] >= 0.6 * rng and all(x["c"] > e for x, e in last12))
+    short = (down and e20[-1] < e50[-1] and b["h"] >= e20[-1] > b["c"] and b["c"] < b["o"]
+             and b["h"] - b["c"] >= 0.6 * rng and all(x["c"] < e for x, e in last12))
+    if not (long_ or short):
+        return dict(info, status="in attesa")
+    hi, lo = max(x["h"] for x in bars60[-24:]), min(x["l"] for x in bars60[-24:])
+    if hi > lo and 0.4 < (b["c"] - lo) / (hi - lo) < 0.6:
+        return dict(info, status="in attesa (a metà del range)")
+    swing = bars5[-24:]
+    dist = (b["c"] - min(x["l"] for x in swing) if long_ else max(x["h"] for x in swing) - b["c"]) + pip(pair)
+    dist = max(dist, rules["stop_pips_min"] * pip(pair))
+    if dist > rules["stop_pips_max"] * pip(pair):
+        return dict(info, status="in attesa (stop troppo largo)")
+    return dict(info, status="segnale", side="long" if long_ else "short", stop_dist=dist)
+
+
+def usd_side(pair, side):
+    """+1 when the trade wins with a stronger dollar, -1 when it wins with a weaker one."""
+    return (1 if side == "long" else -1) * (1 if pair.startswith("USD") else -1)
+
+
 def asian_range(pair, bars, now):
     """High and low of the 5-minute bars between 01:00 and 08:00 Rome today."""
     today = rome(now).date()
@@ -641,6 +687,9 @@ def enter(state, rules, pair, strat, sig, price, now, test=False, context=None):
     dist = sig["stop_dist"] + sp
     risk = rules.get("test_risk_usd", 10.0) if test else trade_risk(state, rules)
     units = units_for(pair, risk, dist, entry)
+    if rules.get("fixed_units") and not test:
+        units = rules["fixed_units"]
+        risk = -pnl_usd(pair, "long", units, entry, entry - dist)
     if units < 1000:
         return None
     sgn = 1 if sig["side"] == "long" else -1
@@ -840,7 +889,9 @@ def tick(state, rules, bars_by_pair, cal, now, errors=()):
         sigs = state["signals"].setdefault(pair, {})
         sigs["price"] = round(last[pair], 5) if pair in last else None
         for strat in rules["strategies"]:
-            if strat == "maven":
+            if strat == "pullback":
+                sig = signal_pullback(pair, completed(bars, now, 5), completed(resample(bars, 60), now, 60), rules)
+            elif strat == "maven":
                 sig = signal_maven(pair, b15, completed(resample(bars, 60), now, 60), rules)
             else:
                 sig = signal_trend(pair, b15) if strat == "trend" else signal_london(pair, bars, b15, now)
@@ -862,6 +913,9 @@ def tick(state, rules, bars_by_pair, cal, now, errors=()):
             why = entry_block(state, rules, pair, now, last=last)
             if not why and any(o["pair"] == pair for o in state.get("pending", [])):
                 why = "c'è già un ordine in attesa su %s" % pair
+            if not why and rules.get("no_opposite_usd") and any(
+                    usd_side(p["pair"], p["side"]) != usd_side(pair, sig["side"]) for p in state["positions"]):
+                why = "si annullerebbe con l'operazione già aperta (dollaro)"
             if why:
                 out["blocked"].append({"pair": pair, "strategy": strat, "side": sig["side"], "why": why})
                 continue

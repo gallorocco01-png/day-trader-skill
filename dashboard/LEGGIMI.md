@@ -246,3 +246,14 @@ notizia più vicina e a quanti minuti), il massimo movimento a favore e contro
 operazioni chiuse, c'è "Diario: cosa stiamo imparando"; da riga di comando:
 `forexsim.py report` (o `report --json`). Con meno di 20 operazioni sono solo
 indizi. Nessuna regola cambia da sola: le modifiche si decidono insieme.
+
+## Regola candidata per Maven (pullback M5 nel trend H1): provata, non attiva
+
+`forexbacktest.py` rigioca la regola sui prezzi passati con lo stesso motore dell'app (spread, commissioni, notizie
+±60 minuti, massimo 3 operazioni al giorno, niente operazioni opposte sul dollaro):
+
+    python3 dashboard/forexbacktest.py --bars CARTELLA --calendar dashboard/data/news-2026-q4.json
+
+Dal 5 ottobre al 22 dicembre 2026: 116 operazioni, 48 % in guadagno, media -0,01R (tra -0,18R e +0,16R). È in pari,
+non positiva, quindi non manda avvisi e non è tra i conti dell'app. Il calendario delle notizie passate è ricostruito
+dalle date ufficiali e può non essere completo.

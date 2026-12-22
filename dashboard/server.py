@@ -123,6 +123,8 @@ def build_state(forex=False):
     else:
         out["sim"] = None
     out["forex"] = forex_state(now) if forex else None
+    out["forex_b"] = forex_state(now, "b") if forex else None
+    out["fx_pushes"] = fx_pushes() if forex else None
     out["push"] = {"available": push.available(), "devices": len(
         [x for x in push.subscriptions() if (x.get("app") == "forex") == forex])}
     out["jobs"] = []
@@ -206,7 +208,7 @@ def fx_quotes(now):
     hit = _quote_cache
     if hit["doc"] and time.time() - hit["t"] < 1:
         return hit["doc"]
-    st = common.read_json(forexsim.STATE_PATH) or {"positions": []}
+    books = {a: common.read_json(forexsim.state_path(a)) or {"positions": []} for a in forexsim.ACCOUNTS}
     pairs = list(forexsim.load_rules()["pairs"])
     prices, errors = {}, {}
 
@@ -221,40 +223,63 @@ def fx_quotes(now):
     for t in threads:
         t.join(8)
     doc = {"time": common.iso_z(now), "prices": prices, "errors": errors,
-           "pnl_open": {p["id"]: round(forexsim.pnl_usd(p["pair"], p["side"], p["units"], p["entry"], prices[p["pair"]]), 2)
-                        for p in st.get("positions", []) if p["pair"] in prices}}
+           # "a:3" = Test A's position 3: the two tests number their positions on their own
+           "pnl_open": {"%s:%s" % (a, p["id"]): round(forexsim.pnl_usd(p["pair"], p["side"], p["units"], p["entry"],
+                                                                      prices[p["pair"]]), 2)
+                        for a, st in books.items() for p in st.get("positions", []) if p["pair"] in prices}}
     hit.update(t=time.time(), doc=doc)
     return doc
 
 
-def forex_state(now):
-    st = common.read_json(forexsim.STATE_PATH)
+def forex_state(now, acct="a"):
+    st = common.read_json(forexsim.state_path(acct))
     if not st:
         return None
-    rules = forexsim.load_rules()
+    rules = forexsim.load_rules(acct=acct)
     last = {p: (s or {}).get("price") for p, s in (st.get("signals") or {}).items() if (s or {}).get("price")}
     soon = now - datetime.timedelta(hours=1)
     cal = [e for e in (st.get("calendar") or {}).get("events", [])
            if e["impact"] in ("High", "Medium") and e["utc"] >= common.iso_z(soon)][:40]
     return {"summary": forexsim.summary(st, rules, last), "rules": rules, "positions": st["positions"],
             "pending": [o for o in st.get("pending", []) if o["expires"] > common.iso_z(now)],
-            "diary": forexsim.diary(st, rules), "orders_log": st.get("orders_log", [])[-20:][::-1], "missed": forex_missed(st, rules, now), "active": forexsim.active_strategies(rules, now),
+            "diary": forexsim.diary(st, rules), "orders_log": st.get("orders_log", [])[-20:][::-1], "missed": forex_missed(st, rules, now, acct), "active": forexsim.active_strategies(rules, now),
             "closed": sorted(st["closed"][-80:] + st.get("tests", []), key=lambda t: t["closed_at"])[::-1], "curve": st["curve"][-500:], "events": st["events"][-30:][::-1],
             "signals": st.get("signals", {}), "days": st.get("days", {}), "checked": st.get("checked"),
             "open": forexsim.fx_open(now), "calendar": cal,
             "today": (st.get("days") or {}).get(forexsim.rome(now).date().isoformat()), "calendar_error": (st.get("calendar") or {}).get("error"),
             "calendar_fetched": (st.get("calendar") or {}).get("fetched"),
             "pnl_open": {p["id"]: round(forexsim.pnl_usd(p["pair"], p["side"], p["units"], p["entry"], last[p["pair"]]), 2)
-                         for p in st["positions"] if p["pair"] in last}}
+                         for p in st["positions"] if p["pair"] in last},
+            "account": acct, "label": forexsim.ACCOUNTS[acct]["label"], "compare": fx_compare(st, rules, now)}
 
 
-_missed_cache = {"t": 0, "doc": None}
+def fx_compare(st, rules, now):
+    """The numbers that tell the two tests apart: trades, win rate, average R (result / risk), P&L."""
+    rows = st.get("closed", [])
+    rs = [t["pnl"] / t["risk_usd"] for t in rows if t.get("risk_usd")]
+    wins = [t for t in rows if t["pnl"] > 0]
+    today = (st.get("days") or {}).get(forexsim.rome(now).date().isoformat()) or {}
+    return {"trades": len(rows), "wins": len(wins), "win_rate": round(len(wins) / len(rows) * 100) if rows else None,
+            "avg_r": round(sum(rs) / len(rs), 2) if rs else None, "pnl": round(st["balance"] - rules["account_size"], 2),
+            "today_pnl": today.get("pnl", 0.0), "today_trades": today.get("trades", 0), "open": len(st["positions"]),
+            "target_r": forexsim.target_r(rules), "max_open": rules["max_open"],
+            "max_trades_per_day": rules["max_trades_per_day"], "started": st.get("started")}
 
 
-def forex_missed(st, rules, now):
+def fx_pushes():
+    """The last Forex notifications, as the push log wrote them (each title starts with Test A or Test B)."""
+    rows = (common.read_json(push.LOG_PATH, {"log": []}) or {"log": []}).get("log", [])
+    return [r for r in rows if r.get("app") == "forex"][-40:][::-1]
+
+
+_missed_cache = {}
+
+
+def forex_missed(st, rules, now, acct="a"):
     """The proposals Rocco did not take (expired, refused, not executed) and what each would have done."""
-    if _missed_cache["doc"] is not None and time.time() - _missed_cache["t"] < 60:
-        return _missed_cache["doc"]
+    hit = _missed_cache.setdefault(acct, {"t": 0, "doc": None})
+    if hit["doc"] is not None and time.time() - hit["t"] < 60:
+        return hit["doc"]
     rows = [o for o in st.get("orders_log", []) if not o.get("test") and o.get("outcome") != "autorizzato"][-15:][::-1]
     bars, out = {}, []
     for o in rows:
@@ -267,7 +292,7 @@ def forex_missed(st, rules, now):
         out.append({"id": o["id"], "pair": o["pair"], "side": o["side"], "strategy": o["strategy"], "created": o["created"],
                     "outcome": o["outcome"], "sl": o["sl"], "tp": o["tp"], "lots": o["lots"], "risk_usd": o["risk_usd"],
                     "whatif": w})
-    _missed_cache.update(t=time.time(), doc=out)
+    hit.update(t=time.time(), doc=out)
     return out
 
 
@@ -456,8 +481,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, "result": sim_action("close", body)})
             if path in ("/api/forex/approve", "/api/forex/reject"):
                 try:
+                    acct = "b" if body.get("account") == "b" else "a"
                     res = forexsim.authorize(int(body.get("id", 0)), path.endswith("approve"), now_utc(),
-                                             os.environ.get("DASH_OFFLINE_FX"))
+                                             os.environ.get("DASH_OFFLINE_FX"), acct)
                 except forexsim.FxError as e:
                     return self._send(400, {"error": str(e)})
                 return self._send(200, {"ok": True, "result": res["result"]})

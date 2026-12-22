@@ -151,11 +151,12 @@ def _run(cmd, timeout=300):
         return -1, str(e)
 
 
-def _fx_reminders():
+def _fx_reminders(acct="a"):
     """An order still waiting at half of its validity gets a second notification (once)."""
     import forexsim  # noqa: E402
-    st = common.read_json(forexsim.STATE_PATH) or {}
+    st = common.read_json(forexsim.state_path(acct)) or {}
     now = common.iso_z(datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None))
+    label, key = forexsim.ACCOUNTS[acct]["label"], ("%s" if acct == "a" else acct + ":%s")
     for o in st.get("pending", []):
         t0 = datetime.datetime.strptime(o["created"], "%Y-%m-%dT%H:%M:%SZ")
         t1 = datetime.datetime.strptime(o["expires"], "%Y-%m-%dT%H:%M:%SZ")
@@ -164,13 +165,18 @@ def _fx_reminders():
         with _lock:
             cur = common.read_json(STATE, {"jobs": {}}) or {"jobs": {}}
             seen = cur.setdefault("fx_reminded", [])
-            if o["id"] in seen:
+            if key % o["id"] in seen:
                 continue
-            seen.append(o["id"])
+            seen.append(key % o["id"])
             cur["fx_reminded"] = seen[-50:]
             common.write_json(STATE, cur)
-        notify("Ricordo: ordine in attesa %s" % o["pair"], "Scade alle %s: apri Forex e premi Autorizza o Rifiuta." % _rome_hm(o["expires"]),
-               url="/forex", tag="fx-remind-%s" % o["id"], urgent=True, app="forex", ttl=300)
+        notify("%s · Ricordo: ordine in attesa %s" % (label, o["pair"]),
+               "Scade alle %s: apri Forex e premi Autorizza o Rifiuta." % _rome_hm(o["expires"]),
+               url=_fx_url(acct), tag="fx-remind-%s" % (key % o["id"]), urgent=True, app="forex", ttl=300)
+
+
+def _fx_url(acct):
+    return "/forex" if acct == "a" else "/forex#b"
 
 
 def _entries_today(today, symbols=None, key="entries_notified"):
@@ -373,31 +379,42 @@ def handle(kind, out, now):
                     cur["sim_status_notified"] = st
                     common.write_json(STATE, cur)
     elif kind == "forex":
-        res = doc.get("result") or {}
-        for o in res.get("pending", []):
-            notify("MT5 · Autorizza %s" % o["ticket"].split(" · ")[0],
-                   "SL %s · TP %s · rischio %s $. Valido fino alle %s: apri Forex e premi Autorizza." % (
-                       o["sl"], o["tp"], o["risk_usd"], _rome_hm(o["expires"])),
-                   url="/forex", tag="fx-order-%s" % o["id"], urgent=True, app="forex", ttl=600)
-        _fx_reminders()
-        for p in res.get("opened", []):
-            notify("Forex: %s %s %s" % ("compra" if p["side"] == "long" else "vende", p["pair"], p["lots"]),
-                   "Simulazione (%s): entrata %s, stop %s, target %s." % (
-                       p["strategy"], p["entry"], p["stop"], p["target"]), url="/forex", tag="fx-%s" % p["id"], app="forex")
-        for t in res.get("closed", []):
-            notify("Forex %s chiusa: %+.2f $" % (t["pair"], t["pnl"]), "%s (%+.1f pip)." % (t["reason"], t["pips"]),
-                   url="/forex", tag="fx-%s" % t["id"], app="forex")
-        if res.get("paused"):
-            notify("Forex: stop per oggi", res["paused"], url="/forex", tag="fx-day", app="forex")
-        st = (doc.get("summary") or {}).get("status")
-        if st in ("superata", "fallita"):
-            with _lock:
-                cur = common.read_json(STATE, {"jobs": {}}) or {"jobs": {}}
-                if cur.get("fx_status_notified") != st:
-                    cur["fx_status_notified"] = st
-                    common.write_json(STATE, cur)
-                    notify("Forex: sfida %s" % st, (doc.get("summary") or {}).get("status_reason", ""), url="/forex",
-                           tag="fx-sim", app="forex")
+        _fx_notify("a", doc)
+        if doc.get("b"):
+            _fx_notify("b", doc["b"])
+
+
+def _fx_notify(acct, doc):
+    """The notifications of one Forex test: each title starts with its name, so A and B never mix."""
+    import forexsim  # noqa: E402
+    label, url = forexsim.ACCOUNTS[acct]["label"], _fx_url(acct)
+    k = "" if acct == "a" else acct + "-"
+    res = doc.get("result") or {}
+    for o in res.get("pending", []):
+        notify("%s · Autorizza %s" % (label, o["ticket"].split(" · ")[0]),
+               "SL %s · TP %s · rischio %s $. Valido fino alle %s: apri Forex e premi Autorizza." % (
+                   o["sl"], o["tp"], o["risk_usd"], _rome_hm(o["expires"])),
+               url=url, tag="fx-order-%s%s" % (k, o["id"]), urgent=True, app="forex", ttl=600)
+    _fx_reminders(acct)
+    for p in res.get("opened", []):
+        notify("%s · %s %s %s" % (label, "compra" if p["side"] == "long" else "vende", p["pair"], p["lots"]),
+               "Simulazione (%s): entrata %s, stop %s, target %s." % (
+                   p["strategy"], p["entry"], p["stop"], p["target"]), url=url, tag="fx-%s%s" % (k, p["id"]), app="forex")
+    for t in res.get("closed", []):
+        notify("%s · %s chiusa: %+.2f $" % (label, t["pair"], t["pnl"]), "%s (%+.1f pip)." % (t["reason"], t["pips"]),
+               url=url, tag="fx-%s%s" % (k, t["id"]), app="forex")
+    if res.get("paused"):
+        notify("%s · stop per oggi" % label, res["paused"], url=url, tag="fx-day-" + acct, app="forex")
+    st = (doc.get("summary") or {}).get("status")
+    if st in ("superata", "fallita"):
+        key = "fx_status_notified" + ("" if acct == "a" else "_" + acct)
+        with _lock:
+            cur = common.read_json(STATE, {"jobs": {}}) or {"jobs": {}}
+            if cur.get(key) != st:
+                cur[key] = st
+                common.write_json(STATE, cur)
+                notify("%s · sfida %s" % (label, st), (doc.get("summary") or {}).get("status_reason", ""), url=url,
+                       tag="fx-sim-" + acct, app="forex")
 
 
 # ---------------------------------------------------------------- running

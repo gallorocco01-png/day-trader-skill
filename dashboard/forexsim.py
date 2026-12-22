@@ -32,9 +32,16 @@ mid prices plus a fixed spread and commission).
     python3 dashboard/forexsim.py pause | resume
     python3 dashboard/forexsim.py reset             # archive and start over
 
+Two paper accounts run side by side on the same signals and the same news filter (--account a|b,
+default a): Test A as above (target 2R, at most 2 open, 4 a day) and Test B, more trades with a closer
+target (1R, at most 3 open, 8 a day), to see which pays better. Each has its own balance, trades,
+days and brake; the pause button pauses both.
+
 Files (in the working folder):
     trader/forex.json             the rules (edit freely)
     trader/state/forex.json       account, positions, trades, signals, calendar
+    trader/forex-b.json           what Test B changes in those rules (edit freely)
+    trader/state/forex-b.json     Test B's account
 """
 
 import argparse
@@ -59,6 +66,7 @@ DEFAULT_RULES = {
     "account_size": 10000, "profit_target_pct": 10, "daily_loss_pct": 5, "max_loss_pct": 10,
     "own_daily_stop_pct": 2.5,          # our own brake: stop for the day at half the firm's limit
     "risk_per_trade_pct": 0.5,
+    "target_r": 2,                      # target at 2 times the risk
     "pairs": ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD"],
     "strategies": ["trend", "london"],
     "spread_pips": {"default": 1.2, "EURUSD": 0.8, "USDJPY": 1.0, "GBPUSD": 1.4},
@@ -74,6 +82,19 @@ DEFAULT_RULES = {
     "note": ("Simulazione: nessun collegamento a broker. Regole ispirate a FTMO (dicembre 2026): "
              "verificale sul loro sito prima di comprare una sfida vera."),
 }
+# Test B: the same rules with these changes (trader/forex-b.json can change them again)
+B_RULES = {"name": "Test B: più operazioni, target più vicino (1R)", "target_r": 1,
+           "max_open": 3, "max_trades_per_day": 8}
+ACCOUNTS = {"a": {"label": "Test A", "rules": RULES_PATH, "state": STATE_PATH},
+            "b": {"label": "Test B", "rules": "trader/forex-b.json", "state": "trader/state/forex-b.json"}}
+
+
+def state_path(acct="a"):
+    if acct not in ACCOUNTS:
+        raise FxError("conto sconosciuto: %s" % acct)
+    return ACCOUNTS[acct]["state"]
+
+
 NO_TRADE_DAYS = {"12-24", "12-25", "12-26", "12-31", "01-01"}   # thin holiday markets: no new trades
 
 
@@ -82,10 +103,11 @@ class FxError(Exception):
 
 
 @contextlib.contextmanager
-def locked():
+def locked(acct="a"):
     """One writer at a time on the account file: the scheduler's tick and the dashboard's Autorizza."""
-    os.makedirs(os.path.dirname(STATE_PATH), exist_ok=True)
-    with open(STATE_PATH + ".lock", "a") as fh:
+    path = state_path(acct)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".lock", "a") as fh:
         try:
             import fcntl
             fcntl.flock(fh, fcntl.LOCK_EX)
@@ -153,10 +175,19 @@ def must_be_flat(utc, rules):
 
 # ---------------------------------------------------------------- files
 
-def load_rules(path=RULES_PATH):
+def load_rules(path=RULES_PATH, acct="a"):
+    """The rules of Test A; for Test B the same rules with B_RULES and trader/forex-b.json on top."""
     r = dict(DEFAULT_RULES)
     r.update(common.read_json(path, {}) or {})
+    if acct == "b":
+        r.update(B_RULES)
+        r.update(common.read_json(ACCOUNTS["b"]["rules"], {}) or {})
+    r["account"] = acct
     return r
+
+
+def target_r(rules):
+    return float(rules.get("target_r") or 2)
 
 
 def new_state(rules, now):
@@ -166,8 +197,8 @@ def new_state(rules, now):
             "next_id": 1}
 
 
-def load_state(rules, now, path=STATE_PATH):
-    st = common.read_json(path)
+def load_state(rules, now, path=None):
+    st = common.read_json(path or state_path(rules.get("account", "a")))
     return st if st else new_state(rules, now)
 
 
@@ -520,7 +551,7 @@ def enter(state, rules, pair, strat, sig, price, now, test=False, context=None):
     dec = 3 if pair.endswith("JPY") else 5
     pos = {"id": state["next_id"], "pair": pair, "strategy": strat, "side": sig["side"], "units": units,
            "lots": round(units / 100000, 2), "entry": round(entry, dec), "stop": round(entry - sgn * dist, dec),
-           "target": round(entry + sgn * 2 * dist, dec), "risk_usd": _r2(risk), "opened_at": common.iso_z(now),
+           "target": round(entry + sgn * target_r(rules) * dist, dec), "risk_usd": _r2(risk), "opened_at": common.iso_z(now),
            "checked": common.iso_z(now), "mfe_pips": 0.0, "mae_pips": 0.0, "context": context or {}}
     state["next_id"] += 1
     state["positions"].append(pos)
@@ -574,7 +605,7 @@ def make_order(state, rules, pair, strat, sig, price, now, test=False):
     o = {"id": state.setdefault("next_order", 1), "pair": pair, "strategy": strat, "side": sig["side"],
          "context": build_context(sig, pair, (state.get("calendar") or {}), now, rules) if not test else {},
          "stop_dist": sig["stop_dist"], "price": round(price, dec), "lots": round(units / 100000, 2),
-         "sl": round(entry - sgn * dist, dec), "tp": round(entry + sgn * 2 * dist, dec),
+         "sl": round(entry - sgn * dist, dec), "tp": round(entry + sgn * target_r(rules) * dist, dec),
          "risk_usd": _r2(risk), "created": common.iso_z(now), "test": bool(test),
          "expires": common.iso_z(now + datetime.timedelta(minutes=rules["order_valid_min"]))}
     o["ticket"] = mt5_ticket(pair, o["side"], o["lots"], o["sl"], o["tp"])
@@ -590,7 +621,7 @@ def _log_order(state, o, now, outcome):
 
 
 def whatif(o, bars, rules, now):
-    """What an order that was not taken would have done: the same entry, stop and 2R target, walked over the real
+    """What an order that was not taken would have done: the same entry, stop and target, walked over the real
     bars. Stop first when one bar touches both. None while there is nothing to say yet."""
     long_ = o["side"] == "long"
     sp = spread(o["pair"], rules)
@@ -742,33 +773,44 @@ def set_enabled(on, state=None, now=None):
         _event(state, now, "Simulazione forex %s" % ("ripartita" if on else "in pausa: nessuna nuova entrata"))
 
 
+def _tick_closed(acct, rules, now):
+    with locked(acct):
+        state = load_state(rules, now)
+        state["checked"] = common.iso_z(now)
+        for o in list(state.get("pending", [])):
+            _log_order(state, o, now, "scaduto")
+        common.write_json(state_path(acct), state)
+    return {"market": "chiuso", "summary": summary(state, rules)}
+
+
 def run_tick(now, offline=None):
+    """Both tests on the same prices and calendar. Test A's result at the top (as before), Test B's under "b"."""
     rules = load_rules()
     if not os.path.exists(RULES_PATH):
         common.write_json(RULES_PATH, rules)
-    peek = load_state(rules, now)
-    if not fx_open(now) and not peek["positions"]:
-        with locked():
-            state = load_state(rules, now)
-            state["checked"] = common.iso_z(now)
-            for o in list(state.get("pending", [])):
-                _log_order(state, o, now, "scaduto")
-            common.write_json(STATE_PATH, state)
-        return {"market": "chiuso", "summary": summary(state, rules)}
+    rules_b = load_rules(acct="b")
+    peek, peek_b = load_state(rules, now), load_state(rules_b, now)
+    if not fx_open(now) and not peek["positions"] and not peek_b["positions"]:
+        doc = _tick_closed("a", rules, now)
+        doc["b"] = _tick_closed("b", rules_b, now)
+        return doc
     cal = refresh_calendar(peek, now, offline)          # network first, outside the lock
     bars, errors = {}, []
-    for pair in sorted(set(rules["pairs"]) | {p["pair"] for p in peek["positions"]}):
+    for pair in sorted(set(rules["pairs"]) | set(rules_b["pairs"]) | {p["pair"] for p in peek["positions"] + peek_b["positions"]}):
         try:
             bars[pair] = fetch_bars(pair, offline)
         except Exception as e:
             errors.append("%s: %s" % (pair, e))
-    with locked():
-        state = load_state(rules, now)
-        state["calendar"] = cal
-        res = tick(state, rules, bars, cal, now, errors)
-        common.write_json(STATE_PATH, state)
     last = {p: b[-1]["c"] for p, b in bars.items() if b}
-    return {"market": "aperto", "result": res, "summary": summary(state, rules, last)}
+    docs = {}
+    for acct, r in (("a", rules), ("b", rules_b)):
+        with locked(acct):
+            state = load_state(r, now)
+            state["calendar"] = cal
+            res = tick(state, r, bars, cal, now, errors)
+            common.write_json(state_path(acct), state)
+        docs[acct] = {"market": "aperto", "result": res, "summary": summary(state, r, last)}
+    return dict(docs["a"], b=docs["b"])
 
 
 def make_test_order(now, offline=None, pair="EURUSD", notify=True):
@@ -860,9 +902,9 @@ def format_diary(rep):
     return "\n".join(out)
 
 
-def authorize(order_id, yes, now, offline=None):
+def authorize(order_id, yes, now, offline=None, acct="a"):
     """Autorizza / Rifiuta from the dashboard or the command line (fetches a fresh price first)."""
-    rules = load_rules()
+    rules = load_rules(acct=acct)
     peek = load_state(rules, now)
     o = next((x for x in peek.get("pending", []) if x["id"] == order_id), None)
     price = None
@@ -871,12 +913,12 @@ def authorize(order_id, yes, now, offline=None):
             price = fetch_bars(o["pair"], offline)[-1]["c"]
         except Exception as e:
             raise FxError("prezzo di %s non disponibile: %s" % (o["pair"], e))
-    with locked():
+    with locked(acct):
         state = load_state(rules, now)
         try:
             res = approve(state, rules, order_id, price, now, state.get("calendar")) if yes else reject(state, order_id, now)
         finally:
-            common.write_json(STATE_PATH, state)
+            common.write_json(state_path(acct), state)
     return {"result": res, "summary": summary(state, rules)}
 
 
@@ -887,12 +929,13 @@ def main(argv=None):
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--now", help="ISO time (UTC if no offset) for tests")
     ap.add_argument("--offline", help="folder with PAIR.json Yahoo bars and calendar.json")
+    ap.add_argument("--account", choices=sorted(ACCOUNTS), default="a", help="a = Test A (2R), b = Test B (1R)")
     a = ap.parse_args(argv)
     now = common.utcnow()
     if a.now:
         t = datetime.datetime.fromisoformat(a.now)
         now = (t - t.utcoffset()).replace(tzinfo=None) if t.utcoffset() is not None else t
-    rules = load_rules()
+    rules = load_rules(acct=a.account)
     if a.cmd == "tick":
         doc = run_tick(now, a.offline)
     elif a.cmd == "report":
@@ -909,7 +952,7 @@ def main(argv=None):
         print("Ordine di prova creato: %s" % o["ticket"])
     elif a.cmd in ("approve", "reject"):
         try:
-            doc = authorize(a.id, a.cmd == "approve", now, a.offline)
+            doc = authorize(a.id, a.cmd == "approve", now, a.offline, a.account)
         except FxError as e:
             print("forexsim: %s" % e, file=sys.stderr)
             return 1
@@ -917,12 +960,13 @@ def main(argv=None):
         state = load_state(rules, now)
         if a.cmd in ("pause", "resume"):
             set_enabled(a.cmd == "resume", state, now)
-            rules = load_rules()
+            rules = load_rules(acct=a.account)
         elif a.cmd == "reset":
-            if os.path.exists(STATE_PATH):
-                os.replace(STATE_PATH, STATE_PATH.replace(".json", "-%s.json" % now.strftime("%Y%m%d-%H%M%S")))
+            path = state_path(a.account)
+            if os.path.exists(path):
+                os.replace(path, path.replace(".json", "-%s.json" % now.strftime("%Y%m%d-%H%M%S")))
             state = new_state(rules, now)
-        common.write_json(STATE_PATH, state)
+        common.write_json(state_path(a.account), state)
         doc = {"summary": summary(state, rules)}
     if a.json:
         print(json.dumps(doc, indent=2))

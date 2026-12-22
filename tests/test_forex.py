@@ -197,6 +197,58 @@ class Authorize(unittest.TestCase):
         with self.assertRaises(fx.FxError):
             fx.authorize(o["id"], True, late, self.data)
 
+    def test_test_b_runs_beside_a_with_a_closer_target(self):
+        doc = fx.run_tick(self.t0, self.data)
+        a, b = doc["result"]["pending"][0], doc["b"]["result"]["pending"][0]
+        self.assertEqual((a["pair"], a["side"]), (b["pair"], b["side"]))         # the same signal
+        self.assertEqual(a["sl"], b["sl"])
+        risk = a["price"] - a["sl"]
+        self.assertGreater(a["tp"] - b["tp"], 0.5 * risk)                          # 2R against 1R
+        self.assertAlmostEqual(abs(b["tp"] - b["price"]), abs(b["price"] - b["sl"]), delta=0.00025)
+        rb = fx.load_rules(acct="b")
+        self.assertEqual((rb["target_r"], rb["max_open"], rb["max_trades_per_day"]), (1, 3, 8))
+        # B's yes opens only in B; A's order still waits
+        pos = fx.authorize(b["id"], True, self.t0 + datetime.timedelta(minutes=1), self.data, "b")["result"]
+        self.assertEqual(pos["target"], b["tp"] if abs(pos["entry"] - b["price"]) < 1e-9 else pos["target"])
+        sa, sb = fx.load_state(fx.load_rules(), self.t0), fx.load_state(rb, self.t0)
+        self.assertEqual((len(sa["positions"]), len(sa["pending"])), (0, 1))
+        self.assertEqual((len(sb["positions"]), sum(d["trades"] for d in sb["days"].values())), (1, 1), sb["days"])
+        self.assertTrue(os.path.exists("trader/state/forex-b.json"))
+        with self.assertRaises(fx.FxError):          # an id of B is not an order of A
+            fx.authorize(b["id"] + 50, True, self.t0, self.data, "a")
+        # trader/forex-b.json changes Test B only
+        with open(fx.ACCOUNTS["b"]["rules"], "w") as fh:
+            json.dump({"target_r": 1.5}, fh)
+        self.assertEqual((fx.load_rules(acct="b")["target_r"], fx.load_rules()["target_r"]), (1.5, 2))
+
+    def test_each_test_notifies_with_its_name(self):
+        import scheduler
+        sent = []
+        old = scheduler.notify
+        scheduler.notify = lambda title, body, **kw: sent.append((title, kw.get("url"), kw.get("tag")))
+        try:
+            scheduler.handle("forex", json.dumps(fx.run_tick(self.t0, self.data)), self.t0)
+        finally:
+            scheduler.notify = old
+        self.assertEqual([t[0].split(" · ")[0] for t in sent], ["Test A", "Test B"])
+        self.assertEqual([t[1] for t in sent], ["/forex", "/forex#b"])
+        self.assertNotEqual(sent[0][2], sent[1][2])
+
+    def test_dashboard_shows_both_tests_and_compares_them(self):
+        import server
+        fx.run_tick(self.t0, self.data)
+        st = fx.load_state(fx.load_rules(acct="b"), self.t0)
+        st["closed"] = [{"pnl": p, "risk_usd": 50.0, "strategy": "london", "pair": "EURUSD", "reason": "stop", "target": 1.2,
+                         "entry": 1.1, "opened_at": "2026-12-21T08:00:00Z", "closed_at": "2026-12-21T09:00:00Z"} for p in (50.0, -50.0, 50.0)]
+        st["balance"] = 10050.0
+        with open(fx.state_path("b"), "w") as fh:
+            json.dump(st, fh)
+        a, b = server.forex_state(self.t0), server.forex_state(self.t0, "b")
+        self.assertEqual((a["label"], b["label"], a["compare"]["target_r"], b["compare"]["target_r"]),
+                         ("Test A", "Test B", 2, 1))
+        c = b["compare"]
+        self.assertEqual((c["trades"], c["win_rate"], c["avg_r"], c["pnl"]), (3, 67, 0.33, 50.0))
+
     def test_trend_week_ignores_strategy_b(self):
         os.makedirs("trader", exist_ok=True)
         with open(fx.RULES_PATH, "w") as fh:

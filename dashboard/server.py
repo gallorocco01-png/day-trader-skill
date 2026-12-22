@@ -124,6 +124,7 @@ def build_state(forex=False):
         out["sim"] = None
     out["forex"] = forex_state(now) if forex else None
     out["forex_b"] = forex_state(now, "b") if forex else None
+    out["forex_c"] = forex_state(now, "c") if forex else None
     out["fx_pushes"] = fx_pushes() if forex else None
     out["push"] = {"available": push.available(), "devices": len(
         [x for x in push.subscriptions() if (x.get("app") == "forex") == forex])}
@@ -263,7 +264,8 @@ def fx_compare(st, rules, now):
             "avg_r": round(sum(rs) / len(rs), 2) if rs else None, "pnl": round(st["balance"] - rules["account_size"], 2),
             "today_pnl": today.get("pnl", 0.0), "today_trades": today.get("trades", 0), "open": len(st["positions"]),
             "target_r": forexsim.target_r(rules), "max_open": rules["max_open"],
-            "max_trades_per_day": rules["max_trades_per_day"], "started": st.get("started")}
+            "max_trades_per_day": rules["max_trades_per_day"], "started": st.get("started"),
+            "max_hold_min": rules.get("max_hold_min"), "manual": bool(rules.get("manual"))}
 
 
 def fx_pushes():

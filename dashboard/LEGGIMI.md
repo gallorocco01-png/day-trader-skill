@@ -177,8 +177,66 @@ nell'app Forex ci sono tre pulsanti: **Test A**, **Test B** e **Confronto**
 (risultato, operazioni, percentuale in guadagno, media in R e i due andamenti
 sullo stesso grafico). R è il risultato diviso il rischio: +1 R vuol dire
 aver guadagnato quanto si rischiava. Con meno di 20 operazioni per test sono
-solo indizi. La pausa ferma entrambi. Da riga di comando: `--account b`
+solo indizi. La pausa ferma entrambi. Da riga di comando: `--account b` (o `c`)
 (per esempio `forexsim.py approve --id 3 --account b`).
+
+## Test C: segnali da mettere a mano su Maven
+
+Il terzo pulsante dell'app Forex, **Test C**, è per il conto Maven Instant
+Funding da 5.000 $ su MT5. Le regole le ho lette su
+maventrading.com/challenges/instant a dicembre 2026:
+
+- nessun obiettivo da raggiungere;
+- perdita giornaliera massima 2 % (100 $), che si azzera alle 00:00 UTC
+  (l'1:00 in Italia);
+- perdita massima 3 % (150 $) sotto il massimo raggiunto, guadagni aperti
+  compresi;
+- per il prelievo, il giorno migliore deve valere al massimo il 20 % del
+  guadagno;
+- rischio aperto in tutto al massimo 1 % (50 $);
+- le notizie sono permesse;
+- solo operazioni a mano: niente bot o copia automatica.
+
+Ricontrollale sul loro sito prima di comprare.
+
+Il margine sotto la perdita massima è di soli 150 $, quindi il rischio per
+segnale è 12,50 $ (0,25 %). Non arrivano segnali se i limiti sono a meno di
+2 operazioni perse. Ogni segnale e la sezione dell'app mostrano quanto
+manca ai due limiti e la quota del giorno migliore.
+
+**Come funziona**
+
+- La strategia cerca un ritorno sulla media nella direzione del trend:
+  - il trend a 1 ora e quello a 15 minuti devono andare nella stessa
+    direzione;
+  - l'ultima candela a 15 minuti tocca la media a 20 e chiude con forza
+    nella direzione del trend.
+- Lo stop è a 1,2 volte l'ATR e il target a 1 volta il rischio.
+- Al massimo 3 segnali al giorno e 2 posizioni aperte insieme. I segnali
+  arrivano solo tra le 8:00 e le 17:00.
+- Niente segnali se c'è una notizia importante su una delle due valute da
+  adesso fino a 105 minuti dopo. È un filtro nostro: le notizie muovono il
+  prezzo a caso.
+- Niente segnali anche senza calendario delle notizie, o se lo spread è
+  troppo alto rispetto allo stop.
+- Ogni segnale arriva come notifica **«Test C · SEGNALE BUY EURUSD»**, con
+  entrata, SL, TP, lotti, ora di scadenza e risultati finora.
+  - Lo metti **tu, a mano**, su Maven, con SL e TP nell'ordine.
+  - Vale 10 minuti: dopo, lascialo perdere.
+  - Se dopo 90 minuti non ha toccato SL o TP, arriva **«CHIUDI ORA»** e lo
+    chiudi a mano.
+- Il conto simulato del Test C prende ogni segnale da solo, così i numeri
+  nell'app sono quelli veri della strategia.
+- Nessun ordine viene mai mandato a Maven o a un broker. Nessun segnale è
+  garantito: per giudicare servono almeno 20 operazioni chiuse.
+
+I lotti sono calcolati come un conto standard: 1 lotto = 100.000 unità,
+spread come nella simulazione e commissione di 5 $ per lotto. Se su Maven
+lo spread è diverso, il rischio vero cambia di poco.
+
+Le regole del Test C si cambiano in `/var/lib/trader/trader/forex-c.json`,
+per esempio `{"max_trades_per_day": 2}`. Da riga di comando usa
+`--account c`.
 
 ## Diario delle operazioni forex
 

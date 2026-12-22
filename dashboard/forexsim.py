@@ -85,8 +85,28 @@ DEFAULT_RULES = {
 # Test B: the same rules with these changes (trader/forex-b.json can change them again)
 B_RULES = {"name": "Test B: più operazioni, target più vicino (1R)", "target_r": 1,
            "max_open": 3, "max_trades_per_day": 8}
+# Test C: signals to place BY HAND on a Maven Instant Funding 5,000 $ account on MT5 (rules read on
+# maventrading.com/challenges/instant, December 2026: no profit target; daily loss 2 % of equity, reset at
+# 00:00 UTC; max loss 3 % trailing under the highest equity, open profit included; best day at most 20 % of
+# the profit for a payout; news trading allowed; 1 % max risk open at once; no bots or copying: manual only).
+# The paper account takes every signal by itself, so its numbers are the strategy's own; nothing is ever sent
+# to Maven or to any broker.
+C_RULES = {"name": "Test C · segnali da mettere a mano su Maven Instant 5.000 $",
+           "account_size": 5000, "profit_target_pct": None, "daily_loss_pct": 2, "max_loss_pct": 3,
+           "trailing_max_loss": True, "daily_reset": "utc", "own_daily_stop_pct": 1.5,
+           "risk_per_trade_pct": 0.25, "risk_on_size": True,      # 0.25 % of 5,000 = 12.50 $ every trade
+           "max_open_risk_pct": 1,                                # all open trades together risk at most 50 $
+           "min_buffer_risk": 2,                                  # no signal when the limits are under 2 trades away
+           "consistency_pct": 20, "target_r": 1, "strategies": ["maven"], "schedule": [],
+           "trade_from": "08:00", "trade_to": "17:00", "max_open": 2, "max_trades_per_day": 3,
+           "max_hold_min": 90,                                    # time stop: closed by hand after 90 minutes
+           "news_ahead_min": 105,                                 # our own filter: no big release until 15 min after
+           "confirm": False, "manual": True, "order_valid_min": 10,
+           "note": ("Simulazione: i segnali vanno messi a mano su Maven. Regole Maven Instant lette sul loro sito "
+                    "(dicembre 2026): ricontrollale prima di comprare.")}
 ACCOUNTS = {"a": {"label": "Test A", "rules": RULES_PATH, "state": STATE_PATH},
-            "b": {"label": "Test B", "rules": "trader/forex-b.json", "state": "trader/state/forex-b.json"}}
+            "b": {"label": "Test B", "rules": "trader/forex-b.json", "state": "trader/state/forex-b.json"},
+            "c": {"label": "Test C", "rules": "trader/forex-c.json", "state": "trader/state/forex-c.json"}}
 
 
 def state_path(acct="a"):
@@ -179,9 +199,9 @@ def load_rules(path=RULES_PATH, acct="a"):
     """The rules of Test A; for Test B the same rules with B_RULES and trader/forex-b.json on top."""
     r = dict(DEFAULT_RULES)
     r.update(common.read_json(path, {}) or {})
-    if acct == "b":
-        r.update(B_RULES)
-        r.update(common.read_json(ACCOUNTS["b"]["rules"], {}) or {})
+    if acct in ("b", "c"):
+        r.update(B_RULES if acct == "b" else C_RULES)
+        r.update(common.read_json(ACCOUNTS[acct]["rules"], {}) or {})
     r["account"] = acct
     return r
 
@@ -353,6 +373,38 @@ def signal_trend(pair, bars15):
     return dict(info, status="in attesa")
 
 
+def signal_maven(pair, bars15, bars60, rules):
+    """C: short trades (15 to 90 minutes), only the cleanest pullbacks. The 1-hour trend (20 EMA over the
+    50 EMA, price over the 20) and the 15-minute trend (20 EMA over a rising 50 EMA) must agree; the last
+    15-minute bar dipped to the 20 EMA, closed back beyond it in the trend's direction, in the best 40 % of
+    its range and not stretched more than half an ATR from the EMA. Stop 1.2 ATR, target 1R. Skipped when
+    the market is too quiet to reach the target in time or the spread eats too much of the stop."""
+    if len(bars15) < 60 or len(bars60) < 55:
+        return {"status": "dati insufficienti"}
+    closes = [b["c"] for b in bars15]
+    e20, e50, a = ema(closes, 20), ema(closes, 50), atr(bars15)
+    h = [b["c"] for b in bars60]
+    h20, h50 = ema(h, 20), ema(h, 50)
+    b, i = bars15[-1], len(bars15) - 1
+    up = h20[-1] > h50[-1] and h[-1] > h20[-1] and e20[i] > e50[i] and e50[i] > e50[i - 4]
+    down = h20[-1] < h50[-1] and h[-1] < h20[-1] and e20[i] < e50[i] and e50[i] < e50[i - 4]
+    info = {"bar": common.iso_z(b["t"]), "trend": "rialzo" if up else "ribasso" if down else "non d'accordo",
+            "ema20": round(e20[i], 5), "atr_pips": round(a[i] / pip(pair), 1)}
+    rng = b["h"] - b["l"]
+    long_ = up and b["l"] <= e20[i] < b["c"] and b["c"] > b["o"] and rng > 0 and b["c"] - b["l"] >= 0.6 * rng
+    short = down and b["h"] >= e20[i] > b["c"] and b["c"] < b["o"] and rng > 0 and b["h"] - b["c"] >= 0.6 * rng
+    if not (long_ or short):
+        return dict(info, status="in attesa")
+    if abs(b["c"] - e20[i]) > 0.5 * a[i]:
+        return dict(info, status="in attesa (troppo lontano dalla media)")
+    dist = 1.2 * a[i]
+    if a[i] / pip(pair) < rules.get("min_atr_pips", 3):
+        return dict(info, status="in attesa (mercato troppo fermo)")
+    if spread(pair, rules) > 0.15 * dist:
+        return dict(info, status="in attesa (spread alto rispetto allo stop)")
+    return dict(info, status="segnale", side="long" if long_ else "short", stop_dist=dist)
+
+
 def asian_range(pair, bars, now):
     """High and low of the 5-minute bars between 01:00 and 08:00 Rome today."""
     today = rome(now).date()
@@ -394,6 +446,11 @@ def signal_london(pair, bars, bars15, now):
 
 # ---------------------------------------------------------------- account
 
+def trade_risk(state, rules):
+    base = rules["account_size"] if rules.get("risk_on_size") else state["balance"]
+    return base * rules["risk_per_trade_pct"] / 100
+
+
 def pnl_usd(pair, side, units, entry, exit_):
     move = (exit_ - entry) * (1 if side == "long" else -1) * units
     if pair.endswith("USD"):
@@ -423,6 +480,16 @@ def day_row(state, day, balance):
     return state["days"].setdefault(day, {"start_balance": _r2(balance), "pnl": 0.0, "trades": 0, "paused": False})
 
 
+def consistency(state, rules):
+    """Maven's consistency rule: the best day may be at most 20 % of the profit when a payout is asked."""
+    profit = state["balance"] - rules["account_size"]
+    days = [d["pnl"] for d in (state.get("days") or {}).values() if d.get("pnl", 0) > 0]
+    if profit <= 0 or not days:
+        return None
+    share = round(max(days) / profit * 100)
+    return {"best_day": _r2(max(days)), "share": share, "ok": share <= rules.get("consistency_pct", 100)}
+
+
 def summary(state, rules, last=None):
     size = rules["account_size"]
     eq = state["balance"] + (open_pnl(state, last) if last else 0.0)
@@ -434,10 +501,13 @@ def summary(state, rules, last=None):
         by[s] = {"trades": len(t), "wins": len(w), "pnl": _r2(sum(c["pnl"] for c in t)),
                  "win_rate": round(len(w) / len(t) * 100) if t else None}
     return {"balance": _r2(state["balance"]), "equity": _r2(eq), "profit": _r2(state["balance"] - size),
-            "profit_pct": round((state["balance"] - size) / size * 100, 2), "target_usd": size * rules["profit_target_pct"] / 100,
+            "profit_pct": round((state["balance"] - size) / size * 100, 2), "target_usd": size * rules["profit_target_pct"] / 100 if rules.get("profit_target_pct") else None,
             "max_loss_usd": size * rules["max_loss_pct"] / 100, "daily_loss_usd": size * rules["daily_loss_pct"] / 100,
             "status": state["status"], "status_reason": state.get("status_reason", ""), "trades": len(closed),
-            "by_strategy": by, "enabled": bool(rules.get("enabled", True))}
+            "by_strategy": by, "enabled": bool(rules.get("enabled", True)),
+            "max_loss_floor": max_loss_floor(state, rules), "peak_equity": state.get("peak_equity", size),
+            "daily_floor": _r2(state["utc_day"]["start"] * (1 - rules["daily_loss_pct"] / 100)) if state.get("utc_day") else None,
+            "consistency": consistency(state, rules)}
 
 
 def _close(state, rules, pos, price, now, reason):
@@ -462,15 +532,39 @@ def _close(state, rules, pos, price, now, reason):
     return t
 
 
+def max_loss_floor(state, rules, eq=None):
+    """Below this equity the challenge is lost. Trailing (Maven): 5 % under the highest equity seen."""
+    size = rules["account_size"]
+    if not rules.get("trailing_max_loss"):
+        return size * (1 - rules["max_loss_pct"] / 100)
+    if eq is not None:
+        state["peak_equity"] = _r2(max(state.get("peak_equity", size), eq))
+    return _r2(state.get("peak_equity", size) - size * rules["max_loss_pct"] / 100)
+
+
+def daily_floor(state, rules, now, eq=None):
+    """Below this equity today's loss limit is broken. Maven: 3 % of the day's start, reset at 00:00 UTC."""
+    size = rules["account_size"]
+    if rules.get("daily_reset") == "utc":
+        d = state.setdefault("utc_day", {})
+        key = now.date().isoformat()
+        if d.get("date") != key:
+            d.update(date=key, start=_r2(max(state["balance"], state["balance"] if eq is None else eq)))
+        return _r2(d["start"] * (1 - rules["daily_loss_pct"] / 100))
+    row = day_row(state, rome(now).date().isoformat(), state["balance"])
+    return row["start_balance"] - size * rules["daily_loss_pct"] / 100
+
+
 def _check_limits(state, rules, last, now):
     """Max loss fails the challenge; the firm's daily limit fails it too; our own brake pauses the day."""
     size = rules["account_size"]
     day = rome(now).date().isoformat()
     row = day_row(state, day, state["balance"])
     eq = state["balance"] + open_pnl(state, last)
-    if eq <= size * (1 - rules["max_loss_pct"] / 100):
-        return "fallita", "perdita massima del %s%% raggiunta" % rules["max_loss_pct"]
-    if eq <= row["start_balance"] - size * rules["daily_loss_pct"] / 100:
+    if eq <= max_loss_floor(state, rules, eq):
+        return "fallita", "perdita massima del %s%% raggiunta%s" % (
+            rules["max_loss_pct"], " (dal massimo raggiunto)" if rules.get("trailing_max_loss") else "")
+    if eq <= daily_floor(state, rules, now, eq):
         return "fallita", "perdita giornaliera del %s%% raggiunta" % rules["daily_loss_pct"]
     if eq <= row["start_balance"] - size * rules["own_daily_stop_pct"] / 100:
         return "pausa", "persi %.0f $ oggi: stop per oggi (freno al %s%%)" % (row["start_balance"] - eq,
@@ -509,6 +603,8 @@ def manage(state, rules, bars_by_pair, cal, now):
             pos["checked"] = common.iso_z(bars[-1]["t"])
         last = bars_by_pair.get(pos["pair"], [])
         px = last[-1]["c"] if last else None
+        if not done and px is not None and pos.get("close_by") and common.iso_z(now) >= pos["close_by"]:
+            done = (px, "tempo massimo (%d min)" % rules.get("max_hold_min", 90))
         if not done and px is not None:
             ev = news_near(cal, pos["pair"], now, rules["news_close_min"], 0, rules["news_impacts"])
             if ev:
@@ -543,7 +639,7 @@ def enter(state, rules, pair, strat, sig, price, now, test=False, context=None):
     sp = spread(pair, rules)
     entry = price + sp if sig["side"] == "long" else price - sp   # the spread is paid on the way in
     dist = sig["stop_dist"] + sp
-    risk = rules.get("test_risk_usd", 10.0) if test else state["balance"] * rules["risk_per_trade_pct"] / 100
+    risk = rules.get("test_risk_usd", 10.0) if test else trade_risk(state, rules)
     units = units_for(pair, risk, dist, entry)
     if units < 1000:
         return None
@@ -553,6 +649,10 @@ def enter(state, rules, pair, strat, sig, price, now, test=False, context=None):
            "lots": round(units / 100000, 2), "entry": round(entry, dec), "stop": round(entry - sgn * dist, dec),
            "target": round(entry + sgn * target_r(rules) * dist, dec), "risk_usd": _r2(risk), "opened_at": common.iso_z(now),
            "checked": common.iso_z(now), "mfe_pips": 0.0, "mae_pips": 0.0, "context": context or {}}
+    if rules.get("max_hold_min"):
+        pos["close_by"] = common.iso_z(now + datetime.timedelta(minutes=rules["max_hold_min"]))
+    if rules.get("manual"):
+        pos["valid_until"] = common.iso_z(now + datetime.timedelta(minutes=rules["order_valid_min"]))
     state["next_id"] += 1
     state["positions"].append(pos)
     if test:
@@ -564,7 +664,7 @@ def enter(state, rules, pair, strat, sig, price, now, test=False, context=None):
     return pos
 
 
-def entry_block(state, rules, pair, now, cal=None):
+def entry_block(state, rules, pair, now, cal=None, last=None):
     """Why a new trade on `pair` can't open now (None if it can)."""
     row = day_row(state, rome(now).date().isoformat(), state["balance"])
     if not rules.get("enabled", True):
@@ -581,8 +681,19 @@ def entry_block(state, rules, pair, now, cal=None):
         return "già %d posizioni aperte" % rules["max_open"]
     if row["trades"] >= rules["max_trades_per_day"]:
         return "già %d operazioni oggi" % rules["max_trades_per_day"]
+    risk = trade_risk(state, rules)
+    if rules.get("max_open_risk_pct"):
+        cap = rules["account_size"] * rules["max_open_risk_pct"] / 100
+        if sum(p.get("risk_usd", 0) for p in state["positions"]) + risk > cap + 1e-9:
+            return "rischio aperto oltre l'%s%% del conto" % rules["max_open_risk_pct"]
+    if rules.get("min_buffer_risk"):
+        eq = state["balance"] + open_pnl(state, last or {})
+        room = eq - max(max_loss_floor(state, rules), daily_floor(state, rules, now, eq))
+        if room < rules["min_buffer_risk"] * risk:
+            return "solo %.0f $ dai limiti Maven: niente segnali" % room
     if cal is not None:
-        ev = news_near(cal, pair, now, rules["news_block_min"], rules["news_block_min"], rules["news_impacts"])
+        ev = news_near(cal, pair, now, rules.get("news_ahead_min", rules["news_block_min"]), rules["news_block_min"],
+                       rules["news_impacts"])
         if ev:
             return "notizia in arrivo: %s %s" % (ev["cur"], ev["title"])
     return None
@@ -597,7 +708,7 @@ def make_order(state, rules, pair, strat, sig, price, now, test=False):
     sp = spread(pair, rules)
     entry = price + sp if sig["side"] == "long" else price - sp
     dist = sig["stop_dist"] + sp
-    risk = rules.get("test_risk_usd", 10.0) if test else state["balance"] * rules["risk_per_trade_pct"] / 100
+    risk = rules.get("test_risk_usd", 10.0) if test else trade_risk(state, rules)
     units = units_for(pair, risk, dist, entry)
     if units < 1000:
         return None
@@ -719,7 +830,7 @@ def tick(state, rules, bars_by_pair, cal, now, errors=()):
                 row["paused"] = True
                 out["paused"] = why
             _event(state, now, why)
-        elif state["balance"] >= rules["account_size"] * (1 + rules["profit_target_pct"] / 100):
+        elif rules.get("profit_target_pct") and state["balance"] >= rules["account_size"] * (1 + rules["profit_target_pct"] / 100):
             state["status"], state["status_reason"] = "superata", "obiettivo del %s%% raggiunto" % rules[
                 "profit_target_pct"]
             _event(state, now, "Obiettivo raggiunto: sfida superata")
@@ -729,10 +840,16 @@ def tick(state, rules, bars_by_pair, cal, now, errors=()):
         sigs = state["signals"].setdefault(pair, {})
         sigs["price"] = round(last[pair], 5) if pair in last else None
         for strat in rules["strategies"]:
-            sig = signal_trend(pair, b15) if strat == "trend" else signal_london(pair, bars, b15, now)
-            ev = news_near(cal, pair, now, rules["news_block_min"], rules["news_block_min"], rules["news_impacts"])
+            if strat == "maven":
+                sig = signal_maven(pair, b15, completed(resample(bars, 60), now, 60), rules)
+            else:
+                sig = signal_trend(pair, b15) if strat == "trend" else signal_london(pair, bars, b15, now)
+            ev = news_near(cal, pair, now, rules.get("news_ahead_min", rules["news_block_min"]), rules["news_block_min"],
+                           rules["news_impacts"])
             if ev and sig.get("status") == "segnale":
                 sig = dict(sig, status="bloccato dalla notizia: %s %s" % (ev["cur"], ev["title"]))
+            elif rules.get("manual") and sig.get("status") == "segnale" and not (cal or {}).get("events"):
+                sig = dict(sig, status="bloccato: calendario delle notizie non disponibile")
             if strat not in active:
                 sig = dict(sig, status="non usata questa settimana", off=True)
             sigs[strat] = sig
@@ -742,7 +859,7 @@ def tick(state, rules, bars_by_pair, cal, now, errors=()):
             if state["seen_bars"].get(key) == sig.get("bar"):
                 continue
             state["seen_bars"][key] = sig.get("bar")
-            why = entry_block(state, rules, pair, now)
+            why = entry_block(state, rules, pair, now, last=last)
             if not why and any(o["pair"] == pair for o in state.get("pending", [])):
                 why = "c'è già un ordine in attesa su %s" % pair
             if why:
@@ -784,33 +901,34 @@ def _tick_closed(acct, rules, now):
 
 
 def run_tick(now, offline=None):
-    """Both tests on the same prices and calendar. Test A's result at the top (as before), Test B's under "b"."""
+    """All tests on the same prices and calendar. Test A's result at the top (as before), the others under "b", "c"."""
     rules = load_rules()
     if not os.path.exists(RULES_PATH):
         common.write_json(RULES_PATH, rules)
-    rules_b = load_rules(acct="b")
-    peek, peek_b = load_state(rules, now), load_state(rules_b, now)
-    if not fx_open(now) and not peek["positions"] and not peek_b["positions"]:
-        doc = _tick_closed("a", rules, now)
-        doc["b"] = _tick_closed("b", rules_b, now)
-        return doc
+    allr = {a: (rules if a == "a" else load_rules(acct=a)) for a in ACCOUNTS}
+    peeks = {a: load_state(r, now) for a, r in allr.items()}
+    peek = peeks["a"]
+    if not fx_open(now) and not any(p["positions"] for p in peeks.values()):
+        docs = {a: _tick_closed(a, r, now) for a, r in allr.items()}
+        return dict(docs["a"], **{a: d for a, d in docs.items() if a != "a"})
     cal = refresh_calendar(peek, now, offline)          # network first, outside the lock
     bars, errors = {}, []
-    for pair in sorted(set(rules["pairs"]) | set(rules_b["pairs"]) | {p["pair"] for p in peek["positions"] + peek_b["positions"]}):
+    for pair in sorted(set().union(*(r["pairs"] for r in allr.values())) |
+                       {p["pair"] for st in peeks.values() for p in st["positions"]}):
         try:
             bars[pair] = fetch_bars(pair, offline)
         except Exception as e:
             errors.append("%s: %s" % (pair, e))
     last = {p: b[-1]["c"] for p, b in bars.items() if b}
     docs = {}
-    for acct, r in (("a", rules), ("b", rules_b)):
+    for acct, r in allr.items():
         with locked(acct):
             state = load_state(r, now)
             state["calendar"] = cal
             res = tick(state, r, bars, cal, now, errors)
             common.write_json(state_path(acct), state)
         docs[acct] = {"market": "aperto", "result": res, "summary": summary(state, r, last)}
-    return dict(docs["a"], b=docs["b"])
+    return dict(docs["a"], **{a: d for a, d in docs.items() if a != "a"})
 
 
 def make_test_order(now, offline=None, pair="EURUSD", notify=True):
@@ -929,7 +1047,7 @@ def main(argv=None):
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--now", help="ISO time (UTC if no offset) for tests")
     ap.add_argument("--offline", help="folder with PAIR.json Yahoo bars and calendar.json")
-    ap.add_argument("--account", choices=sorted(ACCOUNTS), default="a", help="a = Test A (2R), b = Test B (1R)")
+    ap.add_argument("--account", choices=sorted(ACCOUNTS), default="a", help="a = Test A (2R), b = Test B (1R), c = Test C (Maven, a mano)")
     a = ap.parse_args(argv)
     now = common.utcnow()
     if a.now:

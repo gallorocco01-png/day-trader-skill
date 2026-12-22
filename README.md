@@ -220,3 +220,28 @@ MIT. Made by [Jake Schincariol](https://opusjake.ai).
 `dashboard/` adds a web dashboard, a New York-clock scheduler for the tools and
 a simulated prop-firm challenge, meant to run 24/7 on a Linux VPS. It never
 connects to a broker. Italian instructions: [dashboard/LEGGIMI.md](dashboard/LEGGIMI.md).
+
+## Versione forex (fork)
+
+Le 11 skill anche per il forex, in italiano, sulle coppie col dollaro. Solo segnali e simulazione: nessuna
+può mandare un ordine reale. Usano lo stesso motore dell'app Forex (`dashboard/forexsim.py`, tramite
+`dashboard/fxkit.py`), quindi vanno copiate insieme alla cartella `dashboard/`. Scrivono in `trader/fx/` e
+non toccano i conti Test A e Test B dell'app.
+
+| azioni | forex | cosa cambia |
+| --- | --- | --- |
+| trader-scanner | `/trader-fx-scanner` | 7 coppie invece di migliaia di titoli, long e short |
+| trader-news | `/trader-fx-news` | calendario economico e banche centrali invece di titoli e 8-K |
+| trader-entry | `/trader-fx-entry` | range asiatico e trend invece dell'apertura di New York |
+| trader-exit | `/trader-fx-exit` | stop e target in pip, spread compreso |
+| trader-timemachine | `/trader-fx-timemachine` | giornata 08:00-21:30 di Roma, confronto tra target |
+| trader-budget | `/trader-fx-budget` | lotti, valore del pip e margine invece di azioni intere |
+| trader-risk | `/trader-fx-risk` | in più: notizie e stessa scommessa sul dollaro |
+| trader-broker | `/trader-fx-broker` | conto di prova, nessun broker vero |
+| trader-alerts | `/trader-fx-alerts` | sessioni di Tokyo, Londra e New York, notizie |
+| trader-analyst | `/trader-fx-analyst` | forza delle valute e dati macro invece dei bilanci |
+| trader-pelosi | `/trader-fx-cot` | posizioni dei fondi (CFTC) invece dei politici |
+
+```
+fx-scanner -> fx-news -> fx-entry -> fx-exit -> fx-timemachine -> fx-budget -> fx-risk -> fx-broker
+```
